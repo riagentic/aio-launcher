@@ -26,7 +26,7 @@ export function Settings(): JSX.Element {
       id: idOf(form.name),
       name: form.name.trim(),
       repo: form.repo.trim(),
-      dir: form.dir.trim().replace(/^\/+|\/+$/g, ""),
+      dir: form.dir.trim().replace(/\/+$/g, ""), // a leading "/" stays: checkDef refuses absolute paths
       about: form.about.trim(),
       extras: form.extras.split(/[\s,]+/).filter(Boolean),
       prebuild: form.prebuild.trim(),

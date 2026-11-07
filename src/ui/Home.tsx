@@ -5,6 +5,7 @@ import { toast } from "aio/ui";
 import { actionOf, type Sort, viewOf } from "../apps.ts";
 import { launcher } from "../cell.ts";
 import { AppCard } from "./AppCard.tsx";
+import { Setup } from "./Setup.tsx";
 import { CompactIcon, GridIcon, ListIcon } from "./icons.tsx";
 
 type View = "grid" | "compact" | "list";
@@ -27,34 +28,21 @@ export function Home(): JSX.Element {
   const [zoom, setZoom] = useLocal("");
   if (launcher.registry.length === 0) {
     return (
-      <p class="muted">
-        No apps in the list. Add some in <Link to="/settings">Settings</Link>.
-      </p>
+      <>
+        <Setup />
+        <p class="muted">
+          No apps in the list. Add some in <Link to="/settings">Settings</Link>.
+        </p>
+      </>
     );
   }
   const updates =
     launcher.registry.filter((d) => actionOf(launcher.runs[d.id]) === "update")
       .length;
   const shown = viewOf(launcher.registry, launcher.runs, q, sort);
-  const missing = launcher.missing;
   return (
     <>
-      {missing.length
-        ? (
-          <div class="error missing" role="alert">
-            <b>
-              To install apps, first install{" "}
-              {missing.map((m) => m.tool).join(" and ")}
-            </b>{" "}
-            — then press “Check for updates” (top right):
-            {missing.map((m) => (
-              <div key={m.tool}>
-                {m.tool}: <code>{m.how}</code>
-              </div>
-            ))}
-          </div>
-        )
-        : null}
+      <Setup />
       <div class="toolbar">
         <button
           type="button"
@@ -120,7 +108,12 @@ export function Home(): JSX.Element {
           <div
             class="lightbox"
             role="dialog"
+            aria-modal="true"
             aria-label="Screenshot"
+            tabIndex={0}
+            onKeyDown={(e: Event) => {
+              if ((e as KeyboardEvent).key === "Escape") setZoom("");
+            }}
             onClick={() => setZoom("")}
           >
             <img src={zoom} alt="Screenshot" />

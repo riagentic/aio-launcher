@@ -77,6 +77,25 @@ Deno.test("checkDef refuses what would reach git or the filesystem", () => {
   assertEquals(typeof checkDef({ ...d, dir: "/abs" }, []), "string");
 });
 
+Deno.test("checkDef refuses a malformed wire entry", () => {
+  const d = {
+    id: "x",
+    name: "x",
+    repo: "https://github.com/a/b",
+    dir: "",
+    about: "",
+    extras: [],
+    prebuild: "",
+  };
+  assertEquals(checkDef(null as never, []), "app entry must be an object");
+  assertEquals(checkDef({ ...d, name: "" }, []), "app needs a title");
+  assertEquals(typeof checkDef({ ...d, about: 1 as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, repo: 1 as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, dir: 1 as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, extras: "x" as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, prebuild: 1 as never }, []), "string");
+});
+
 Deno.test("extras: folder names, sources, and refusals", () => {
   assertEquals(repoName("https://github.com/riagentic/word"), "word");
   assertEquals(repoName("git@github.com:a/word.git/"), "word");
@@ -115,6 +134,10 @@ Deno.test("web URLs, README, profile id", () => {
     "https://github.com/riagentic/aio/blob/HEAD/amui/README.md",
   );
   assertEquals(readmeOf({ ...amui, repo: "/local", dir: "" }), "");
+  assertEquals(
+    readmeOf({ ...amui, repo: "https://gitlab.com/a/b" }),
+    "",
+  ); // the /blob/HEAD/ link is GitHub's layout
   assertEquals(profileIdOf({ appId: "rib", title: "Bible" }, "bsv"), "rib");
   assertEquals(
     profileIdOf({ title: "Claude Control" }, "cc"),

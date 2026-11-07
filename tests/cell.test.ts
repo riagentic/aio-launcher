@@ -26,6 +26,12 @@ testCell(launcher, "add, refuse, remove", async (t) => {
   t.expect.state((s) => !s.registry.some((d) => d.id === "demo"));
 });
 
+testCell(launcher, "dismissSetup clears a leftover setup error", (t) => {
+  t.init({ setup: { step: "Downloading git…", error: "failed" } });
+  t.send.dismissSetup();
+  t.expect.state((s) => s.setup.step === "" && s.setup.error === "");
+});
+
 testCell(
   launcher,
   "scan an empty folder, install failure is shown, open refuses unbuilt",
@@ -91,6 +97,11 @@ testCell(
     await Deno.remove(dir, { recursive: true });
   },
 );
+
+testCell(launcher, "a source run refuses self-update", async (t) => {
+  await t.send.selfCheck(); // from source there is no release to mirror
+  await t.expect.rejects(() => t.send.selfUpdate(), /running from source/);
+});
 
 const git = (cwd: string, ...args: string[]) =>
   new Deno.Command("git", { args, cwd }).output();
@@ -190,9 +201,28 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
     checking: false,
     checkedAt: 0,
     missing: [],
+    setup: { step: "", error: "" },
   };
   const ids = (from: number) => migrate(s, from).offered;
   assertEquals(ids(2).includes("amui"), true);
-  for (const id of ["ayd", "calcaio"]) assertEquals(ids(2).includes(id), false); // added after v2
+  for (const id of ["ayd", "calcaio", "gt"]) {
+    assertEquals(ids(2).includes(id), false); // added after v2
+  }
   assertEquals(ids(3), ["x"]);
+});
+
+Deno.test("migrate: a v3 store keeps its list and gains the setup box", () => {
+  const old = {
+    registry: DEFAULT_APPS,
+    offered: ["amui"],
+    appsDir: "",
+    runs: {},
+    checking: false,
+    checkedAt: 0,
+    missing: [],
+  } as unknown as State;
+  const s = migrate(old, 3);
+  assertEquals(s.offered, ["amui"]);
+  assertEquals(s.registry.length, DEFAULT_APPS.length);
+  assertEquals(s.setup, { step: "", error: "" });
 });

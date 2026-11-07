@@ -187,6 +187,15 @@ export const DEFAULT_APPS: AppDef[] = [
     extras: [],
     prebuild: "",
   },
+  {
+    id: "gt",
+    name: "Globe Today",
+    repo: "https://github.com/riagentic/gt",
+    dir: "",
+    about: "World news on a 3D globe",
+    extras: [],
+    prebuild: "",
+  },
 ];
 
 /** Defaults not offered yet join the list; one the user removed stays removed. */
@@ -260,30 +269,53 @@ export const sourcesOf = (d: AppDef): { repo: string; dir: string }[] => [
 const REPO = /^(https:\/\/|ssh:\/\/|git@|file:\/\/|\/)[^\s]+$/;
 const DIR = /^([\w.-]+\/)*[\w.-]+$/;
 
-/** true, or why the entry is refused (bad repo/dir would reach git and the filesystem). */
-export const checkDef = (d: AppDef, list: AppDef[]): true | string =>
-  !/^[a-z0-9][a-z0-9-]*$/.test(d.id)
-    ? "name needs a letter or digit"
-    : list.some((x) => x.id === d.id)
-    ? `"${d.id}" is already in the list`
-    : !REPO.test(d.repo)
-    ? "repository must be an https://, ssh://, git@ or local path"
-    : d.dir !== "" && (!DIR.test(d.dir) || d.dir.split("/").includes(".."))
-    ? "subfolder must be a plain relative path"
-    : !d.extras.every((e) =>
-        REPO.test(e) && /^[\w-][\w.-]*$/.test(repoName(e)) &&
-        repoName(e) !== d.id
+/** true, or why the entry is refused (bad repo/dir would reach git and the filesystem).
+ *  The wire can carry any JSON: shape-check it before a field reaches `.trim()` or a command. */
+export const checkDef = (d: AppDef, list: AppDef[]): true | string => {
+  if (!d || typeof d !== "object") return "app entry must be an object";
+  if (typeof d.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(d.id)) {
+    return "name needs a letter or digit";
+  }
+  if (typeof d.name !== "string" || !d.name.trim()) {
+    return "app needs a title";
+  }
+  if (typeof d.about !== "string") return "description must be text";
+  if (typeof d.repo !== "string") {
+    return "repository must be an https://, ssh://, git@ or local path";
+  }
+  if (list.some((x) => x.id === d.id)) {
+    return `"${d.id}" is already in the list`;
+  }
+  if (!REPO.test(d.repo)) {
+    return "repository must be an https://, ssh://, git@ or local path";
+  }
+  if (
+    typeof d.dir !== "string" ||
+    (d.dir !== "" && (!DIR.test(d.dir) || d.dir.split("/").includes("..")))
+  ) return "subfolder must be a plain relative path";
+  if (
+    !Array.isArray(d.extras) ||
+    !d.extras.every((e) =>
+      typeof e === "string" && REPO.test(e) &&
+      /^[\w-][\w.-]*$/.test(repoName(e)) &&
+      repoName(e) !== d.id
+    )
+  ) {
+    return "extra repos must be https://, ssh://, git@ or local paths, not named like the app";
+  }
+  if (
+    typeof d.prebuild !== "string" ||
+    (d.prebuild !== "" && !/^\w[\w:.-]*$/.test(d.prebuild))
+  ) return "build step must be a deno task name";
+  if (
+    sourcesOf(d).some((src) =>
+      list.some((x) =>
+        sourcesOf(x).some((o) => o.dir === src.dir && o.repo !== src.repo)
       )
-    ? "extra repos must be https://, ssh://, git@ or local paths, not named like the app"
-    : d.prebuild !== "" && !/^\w[\w:.-]*$/.test(d.prebuild)
-    ? "build step must be a deno task name"
-    : sourcesOf(d).some((src) =>
-        list.some((x) =>
-          sourcesOf(x).some((o) => o.dir === src.dir && o.repo !== src.repo)
-        )
-      )
-    ? "a folder it needs is already used by another app"
-    : true;
+    )
+  ) return "a folder it needs is already used by another app";
+  return true;
+};
 
 /** Browser URL of a repo ("" = not a web host): git@host:a/b.git, ssh://git@host/a/b → https://host/a/b. */
 export const webOf = (repo: string): string => {
@@ -293,10 +325,13 @@ export const webOf = (repo: string): string => {
   return m ? `https://${m[1]}/${m[2]}` : "";
 };
 
-/** The app's README on its web host — GitHub's /blob/HEAD/ layout. */
-export const readmeOf = (d: AppDef): string =>
-  webOf(d.repo) &&
-  `${webOf(d.repo)}/blob/HEAD/${d.dir ? `${d.dir}/` : ""}README.md`;
+/** The app's README on GitHub, whose `/blob/HEAD/` layout this is ("" = not GitHub). */
+export const readmeOf = (d: AppDef): string => {
+  const web = webOf(d.repo);
+  return web.startsWith("https://github.com/")
+    ? `${web}/blob/HEAD/${d.dir ? `${d.dir}/` : ""}README.md`
+    : "";
+};
 
 type Cfg = { version?: unknown; aioVersion?: unknown; name?: unknown };
 const str = (v: unknown) => (typeof v === "string" ? v : "");

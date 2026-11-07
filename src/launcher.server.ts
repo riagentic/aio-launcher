@@ -17,20 +17,35 @@ import {
   versionsOf,
   webOf,
 } from "./apps.ts";
+import {
+  PACKAGE_MANAGERS,
+  planSetup,
+  type Step,
+  stepLabel,
+  sudoLine,
+  toolsFor,
+} from "./setup.ts";
 
 const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 // deno-lint-ignore no-control-regex
 const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+/** The last `n` lines as a terminal shows them: a progress bar's `\r` redraws keep only the final one. */
 const tail = (s: string, n = 6) =>
-  plain(s).trim().split("\n").slice(-n).join("\n");
+  plain(s).trim().split("\n").map((l) =>
+    l.replace(/\r$/, "").split("\r").at(-1)
+  )
+    .slice(-n).join("\n");
 
-const OS = Deno.build.os;
+export const OS = Deno.build.os;
+/** What first-run setup downloads: MinGit on Windows, its log everywhere. */
+const TOOLS_DIR = join(HOME, ".aio-launcher", "tools");
 /** Where deno, am and git live when a desktop start (Finder, a menu) gave no shell PATH. */
 const TOOL_DIRS = [
   join(HOME, ".deno", "bin"),
   join(HOME, ".local", "bin"),
   ...(OS === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : []),
+  ...(OS === "windows" ? [join(TOOLS_DIR, "git", "cmd")] : []),
 ];
 
 /** Our own AIO_* / ELECTRON_* settings must not leak into the apps we build or run. */
@@ -52,18 +67,9 @@ export const rootOf = (appsDir: string): string =>
   appsDir ? appsDir.replace(/^~(?=[\\/]|$)/, HOME) : DEFAULT_ROOT;
 const workOf = (root: string, d: AppDef) => join(root, d.id, d.dir);
 
-/** The tools an install needs, and how to get each. */
-export const TOOLS: Record<string, string> = {
-  git: OS === "windows"
-    ? "winget install Git.Git"
-    : OS === "darwin"
-    ? "xcode-select --install"
-    : "your package manager, e.g. sudo apt install git",
-  am: OS === "windows"
-    ? "irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex"
-    : "curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh",
-};
-TOOLS.deno = TOOLS.am!; // am's installer brings deno
+const AIO_INSTALL = OS === "windows"
+  ? "irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex"
+  : "curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh";
 
 /** `cmd` as found on the PATH the launcher gives its children, or "". */
 async function which(cmd: string): Promise<string> {
@@ -80,12 +86,40 @@ async function which(cmd: string): Promise<string> {
   return "";
 }
 
-/** The TOOLS not on PATH — the UI says what to install instead of failing per app. */
+/** macOS ships /usr/bin/git as a stub: it works only once the Command Line Tools are in. */
+const appleTools = () =>
+  run("xcode-select", ["-p"], HOME).then((r) => r.ok, () => false);
+
+async function present(tool: string): Promise<boolean> {
+  const p = await which(tool);
+  return OS === "darwin" && p === "/usr/bin/git" ? await appleTools() : !!p;
+}
+
+const packageManager = async () => {
+  for (const pm of Object.keys(PACKAGE_MANAGERS)) {
+    if (await which(pm)) return pm;
+  }
+  return "";
+};
+
+/** How a person gets `tool` by hand — shown when setup cannot do it. */
+async function howTo(tool: string): Promise<string> {
+  if (tool === "deno" || tool === "am") return AIO_INSTALL;
+  if (OS === "windows") return "winget install Git.Git";
+  if (OS === "darwin") return "xcode-select --install";
+  const pm = await packageManager();
+  return pm ? sudoLine(PACKAGE_MANAGERS[pm]!) : "your package manager";
+}
+
+/** The tools an install needs that this machine lacks — setup installs them. */
 export async function missingTools(): Promise<{ tool: string; how: string }[]> {
-  const found = await Promise.all(Object.keys(TOOLS).map(which));
-  const gone = Object.keys(TOOLS).filter((_, i) => !found[i]);
-  return gone.filter((t) => t !== "deno" || !gone.includes("am")) // one installer for both
-    .map((tool) => ({ tool, how: TOOLS[tool]! }));
+  const tools = toolsFor(OS);
+  const found = await Promise.all(tools.map(present));
+  const gone = tools.filter((_, i) => !found[i]);
+  return Promise.all(
+    gone.filter((t) => t !== "deno" || !gone.includes("am")) // one installer for both
+      .map(async (tool) => ({ tool, how: await howTo(tool) })),
+  );
 }
 
 async function run(cmd: string, args: string[], cwd: string) {
@@ -106,14 +140,17 @@ async function run(cmd: string, args: string[], cwd: string) {
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
         NO_COLOR: "1",
+        // a stalled HTTP clone/fetch/ls-remote gives up instead of holding a check forever
+        GIT_HTTP_LOW_SPEED_LIMIT: "1000",
+        GIT_HTTP_LOW_SPEED_TIME: "30",
       },
     }).output(); // a missing program throws here, synchronously
   } catch (e) {
     if (e instanceof Deno.errors.NotFound && !(await exists(cwd))) {
       throw new Error(`folder not found: ${cwd}`);
     }
-    if (e instanceof Deno.errors.NotFound && TOOLS[cmd]) {
-      throw new Error(`${cmd} is not installed — get it: ${TOOLS[cmd]}`);
+    if (e instanceof Deno.errors.NotFound && toolsFor(OS).includes(cmd)) {
+      throw new Error(`${cmd} is not installed — press “Install” at the top`);
     }
     throw e;
   }
@@ -130,6 +167,7 @@ async function sh(
   args: string[],
   cwd: string,
   log: string,
+  what = `${cmd} ${args[0]}`,
 ): Promise<string> {
   const r = await run(cmd, args, cwd);
   await Deno.writeTextFile(log, `$ ${cmd} ${args.join(" ")}\n${r.all}\n`, {
@@ -139,7 +177,7 @@ async function sh(
     throw new Error(
       cmd === "git" && NO_ACCESS.test(r.all)
         ? NO_ACCESS_MSG
-        : `${cmd} ${args[0]} failed:\n${tail(r.all)}`,
+        : `${what} failed:\n${tail(r.all)}`,
     );
   }
   return r.out;
@@ -296,17 +334,35 @@ const noFuse = async () =>
   !(await exists("/dev/fuse") &&
     !!(await which("fusermount3") || await which("fusermount")));
 
+/** A per-app 0700 temp dir: an AppImage unpacks into $TMPDIR before the app starts,
+ *  and the shared /tmp is world-writable (aio warns about exactly this). */
+async function privateTmp(root: string, id: string): Promise<string> {
+  const dir = join(root, ".tmp", id);
+  await Deno.mkdir(dir, { recursive: true, mode: 0o700 });
+  await Deno.chmod(dir, 0o700).catch(() => {}); // umask may have widened it
+  return dir;
+}
+
 /** Start a built app detached — it outlives the launcher. Throws when it quits failing right away. */
 export async function open(
   appsDir: string,
   d: AppDef,
   artifact: string,
 ): Promise<void> {
+  if (!await exists(artifact)) {
+    throw new Error(
+      `${basename(artifact)} is missing — press Install to build it again`,
+    );
+  }
+  const root = rootOf(appsDir);
   // macOS: the program inside the .app, run directly — `open` would drop our environment
   const exe = OS === "darwin"
-    ? await macExe(join(rootOf(appsDir), ".open", d.id), artifact)
+    ? await macExe(join(root, ".open", d.id), artifact)
     : artifact;
   const child = new Deno.Command(exe, {
+    // its own folder: aio looks for <cwd>/dist/app.js BEFORE the app's own copy — run
+    // from the launcher's folder, an app showed whatever page was built there
+    cwd: workOf(root, d),
     stdin: "null",
     stdout: "null",
     stderr: "null",
@@ -314,6 +370,7 @@ export async function open(
     env: {
       ...env(),
       AIO_MOVE_TO_APPLICATIONS: "never", // the launcher owns where the app lives
+      ...(OS === "linux" ? { TMPDIR: await privateTmp(root, d.id) } : {}),
       ...(await noFuse() ? { APPIMAGE_EXTRACT_AND_RUN: "1" } : {}),
     },
   }).spawn();
@@ -405,16 +462,14 @@ export async function reveal(
     if (!u) throw new Error(`${d.repo} has no web page`);
     return u;
   };
+  const appDir = artifact && await exists(artifact) ? dirname(artifact) : work;
   launch(
     what === "readme"
       ? url(readmeOf(d))
       : what === "repo"
       ? url(webOf(d.repo))
       : what === "appDir"
-      ? await need(
-        artifact ? dirname(artifact) : work,
-        `${d.name} is not installed`,
-      )
+      ? await need(appDir, `${d.name} is not installed`)
       : await need(
         await profileOf(work),
         `${d.name} has no profile yet — open it once`,
@@ -442,7 +497,15 @@ export async function remove(
     all.filter((x) => x.id !== d.id).flatMap(sourcesOf).map((x) => x.dir),
   );
   const dirs = sourcesOf(d).map((x) => x.dir).filter((x) => !shared.has(x));
-  for (const p of [...dirs, `${d.id}.log`, join(".open", d.id)]) {
+  for (
+    const p of [
+      ...dirs,
+      `${d.id}.log`,
+      join(".open", d.id),
+      join(".tmp", d.id),
+      join(".media", d.id),
+    ]
+  ) {
     await Deno.remove(join(root, p), { recursive: true }).catch((e) => {
       if (!(e instanceof Deno.errors.NotFound)) throw e;
     });
@@ -644,7 +707,9 @@ export async function mirrorRelease(withBuild: boolean): Promise<void> {
     if (!withBuild || !file) continue;
     keep.add(file);
     if (await exists(join(dir, file))) continue;
-    const b = await fetch(LATEST + file);
+    const b = await fetch(LATEST + file, {
+      signal: AbortSignal.timeout(30 * 60_000),
+    });
     if (!b.ok || !b.body) {
       await b.body?.cancel();
       throw new Error(`launcher release: HTTP ${b.status} for ${file}`);
@@ -657,5 +722,161 @@ export async function mirrorRelease(withBuild: boolean): Promise<void> {
     if (!keep.has(e.name) && (withBuild || e.name.endsWith(".json"))) {
       await Deno.remove(join(dir, e.name), { recursive: true });
     }
+  }
+}
+
+// ── First-run setup: git, then aio's own installer (deno + am) ──────────────
+
+/** Git for Windows' portable build, pinned: SHA-256 as GitHub lists it for the release asset. */
+const MINGIT_TAG = "v2.56.0.windows.4";
+const MINGIT: Record<string, [file: string, sha256: string]> = {
+  x86_64: [
+    "MinGit-2.56.0.4-64-bit.zip",
+    "e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877",
+  ],
+  aarch64: [
+    "MinGit-2.56.0.4-arm64.zip",
+    "70f7649f78088c1db1d2f3571ca46a04d5bef06e4e9d56d8ed7f9829e8c6c4db",
+  ],
+};
+
+const download = async (url: string): Promise<Uint8Array<ArrayBuffer>> => {
+  const res = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) });
+  if (!res.ok) throw new Error(`download failed (${res.status}): ${url}`);
+  return new Uint8Array(await res.arrayBuffer());
+};
+
+const sha256 = async (b: Uint8Array<ArrayBuffer>) =>
+  Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", b)),
+    (x) => x.toString(16).padStart(2, "0"),
+  ).join("");
+
+/** MinGit into TOOLS_DIR/git (on TOOL_DIRS): checksum first, unpacked by Windows' own tar. */
+async function minGit(log: string): Promise<void> {
+  const [file, want] = MINGIT[Deno.build.arch] ?? [];
+  if (!file) throw new Error(`no git download for ${Deno.build.arch}`);
+  const zip = await download(
+    `https://github.com/git-for-windows/git/releases/download/${MINGIT_TAG}/${file}`,
+  );
+  if (await sha256(zip) !== want) {
+    throw new Error(`${file} does not match its checksum — not installed`);
+  }
+  const dir = join(TOOLS_DIR, "git"),
+    part = `${dir}.part`,
+    at = join(TOOLS_DIR, file);
+  await Deno.remove(part, { recursive: true }).catch(() => {});
+  await Deno.mkdir(part, { recursive: true });
+  await Deno.writeFile(at, zip);
+  try {
+    const tar = join(
+      Deno.env.get("SystemRoot") ?? "C:\\Windows",
+      "System32",
+      "tar.exe",
+    );
+    await sh(tar, ["-xf", at, "-C", part], HOME, log, "unpacking git");
+  } finally {
+    await Deno.remove(at).catch(() => {});
+  }
+  await Deno.remove(dir, { recursive: true }).catch(() => {});
+  await Deno.rename(part, dir);
+}
+
+/** Apple's installer window brings git; wait for it (up to 30 min) instead of guessing. */
+async function appleGit(): Promise<void> {
+  const r = await run("xcode-select", ["--install"], HOME); // opens the window, returns at once
+  if (!r.ok) {
+    throw new Error(`Apple's installer did not open:\n${tail(r.all, 3)}`);
+  }
+  for (const end = Date.now() + 30 * 60_000; Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 5_000));
+    if (await appleTools()) return;
+  }
+  throw new Error(
+    "Apple's Command Line Tools did not finish installing — press “Install” to try again",
+  );
+}
+
+/** git + curl (+ unzip) as root, via the desktop's own password window. */
+async function linuxPackages(log: string): Promise<void> {
+  const pm = await packageManager();
+  if (!pm) {
+    throw new Error(
+      "install git and curl with your package manager, then press “Check for updates”",
+    );
+  }
+  const cmds = PACKAGE_MANAGERS[pm]!;
+  const byHand = `Or run this in a terminal, then press “Check for updates”:\n${
+    sudoLine(cmds)
+  }`;
+  if (!(await which("pkexec"))) throw new Error(byHand);
+  const r = await run("pkexec", ["/bin/sh", "-c", cmds.join(" && ")], HOME);
+  await Deno.writeTextFile(log, `$ pkexec ${cmds.join(" && ")}\n${r.all}\n`, {
+    append: true,
+  });
+  if (!r.ok) {
+    throw new Error(
+      `installing git and curl failed:\n${tail(r.all, 3)}\n${byHand}`,
+    );
+  }
+}
+
+/** aio's own installer, as its README runs it: clones aio, installs deno (checksummed) and am. */
+async function aioInstaller(log: string): Promise<void> {
+  const name = OS === "windows" ? "install.ps1" : "install.sh";
+  const script = await download(
+    `https://raw.githubusercontent.com/riagentic/aio/main/${name}`,
+  );
+  const at = join(TOOLS_DIR, name);
+  await Deno.writeFile(at, script);
+  try {
+    if (OS === "windows") {
+      const ps = join(
+        Deno.env.get("SystemRoot") ?? "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      );
+      await sh(
+        ps,
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          at,
+        ],
+        HOME,
+        log,
+        "aio installer",
+      );
+    } else {
+      await sh("/bin/sh", [at], HOME, log, "aio installer");
+    }
+  } finally {
+    await Deno.remove(at).catch(() => {});
+  }
+}
+
+/** Install every missing tool, one step at a time; `say` shows the step. Throws what is still missing. */
+export async function setupTools(say: (step: string) => void): Promise<void> {
+  await Deno.mkdir(TOOLS_DIR, { recursive: true });
+  const log = join(TOOLS_DIR, "setup.log");
+  const steps: Record<Step, () => Promise<void>> = {
+    packages: () => linuxPackages(log),
+    git: () => (OS === "windows" ? minGit(log) : appleGit()),
+    aio: () => aioInstaller(log),
+  };
+  for (const step of planSetup(OS, (await missingTools()).map((m) => m.tool))) {
+    say(stepLabel(OS, step));
+    await steps[step]();
+  }
+  const left = await missingTools();
+  if (left.length) {
+    throw new Error(
+      `still missing: ${left.map((m) => m.tool).join(", ")} — see ${log}`,
+    );
   }
 }

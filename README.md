@@ -1,7 +1,7 @@
 # AIO APPS LAUNCHER
 
 Install, update and open [aio](https://github.com/riagentic/aio) desktop apps
-from one window. Each app is cloned from git and built on your machine — 16 apps
+from one window. Each app is cloned from git and built on your machine — 17 apps
 out of the box, or add any git repo.
 
 **Download:**
@@ -15,7 +15,7 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 - 🧩 One card per app: icon, screenshot, version, aio version, last update
 - ▶️ One button: **Install** → **Update to vX** → **Open**
 - ⋯ Menu: Readme · Open · App / Profile directory · Reinstall · Uninstall ·
-  GitHub
+  Repository
 - 🔄 Hourly update check (`git ls-remote`), **Update all**
 - 🔎 Search, sort, grid / compact / list views
 - ⚙️ Settings: install folder, add / remove apps (any git repo, subfolder, extra
@@ -35,6 +35,7 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 | [cc](https://github.com/riagentic/cc)                         | Claude Control: Claude Code across projects    |
 | [fixable](https://github.com/riagentic/fixable)               | Linux desktop health checks                    |
 | [fjssm](https://github.com/riagentic/fjssm)                   | Fuzzy job shop scheduling (FJSS Maker)         |
+| [Globe Today](https://github.com/riagentic/gt)                | World news on a 3D globe                       |
 | [llama.master](https://github.com/riagentic/llama-master)     | Get, fit, run and chat with llama.cpp models   |
 | [machine](https://github.com/riagentic/machine)               | Live hardware monitor for your PC              |
 | [mdview](https://github.com/riagentic/mdview)                 | Markdown viewer                                |
@@ -47,13 +48,22 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 
 ## Requirements
 
-`git`, `deno` and [`am`](https://github.com/riagentic/aio) on `PATH` — the
-launcher says which one is missing and how to get it:
+Nothing to install by hand. Apps are built with `git`, `deno` and
+[`am`](https://github.com/riagentic/aio); when one is missing, the launcher
+shows **Install** and gets it:
 
-- 🐧 Linux / 🍎 macOS:
-  `curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh`
-- 🪟 Windows: `winget install Git.Git`, then
-  `irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex`
+- 🐧 Linux: git + curl from your package manager (your password, via the
+  system's own prompt), then aio's installer (deno + am)
+- 🍎 macOS: git from Apple's Command Line Tools (Apple's own window), then aio's
+  installer
+- 🪟 Windows: portable git (MinGit, checksum-pinned, no admin) into
+  `~/.aio-launcher/tools`, then aio's installer
+
+Downloads come only from GitHub and the official installers; the log is
+`~/.aio-launcher/tools/setup.log`. By hand instead:
+`curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh`
+(Windows:
+`irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex`).
 
 Electron downloads once per machine (~100 MB, the launcher's first start); every
 app shares it.
@@ -99,7 +109,7 @@ GitHub.
 deno task check && deno task lint && deno task test
 ```
 
-**Tests:** 20 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
+**Tests:** 29 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
 workflow builds and publishes releases; it does not run the tests.
 
 ## License

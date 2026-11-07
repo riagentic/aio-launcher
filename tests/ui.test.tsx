@@ -1,5 +1,6 @@
 import { testUI } from "aio/testing";
 import App from "../src/App.tsx";
+import { blankRun } from "../src/apps.ts";
 import { launcher, type State } from "../src/cell.ts";
 
 testUI(
@@ -40,7 +41,7 @@ testUI(
         );
       }
     }
-    if (ui.ReadmeMenuitem.disabled || ui.GithubRepositoryMenuitem.disabled) {
+    if (ui.ReadmeMenuitem.disabled || ui.RepositoryMenuitem.disabled) {
       throw new Error("web items should be enabled");
     }
   },
@@ -70,5 +71,72 @@ testUI(
     await ui.waitFor(() => nav().includes("Update launcher to v0.3.1"));
     ui.seed({ updates: { status: "downloading", progress: 0.5 } });
     await ui.waitFor(() => nav().includes("Updating launcher… 50%"));
+  },
+);
+
+testUI(
+  App,
+  "missing tools show one Install button, then the step it is on",
+  async (ui) => {
+    const box = () => ui.document.querySelector(".missing")?.textContent ?? "";
+    ui.seed({
+      launcher: {
+        missing: [
+          { tool: "git", how: "xcode-select --install" },
+          { tool: "am", how: "curl … | sh" },
+        ],
+      },
+    });
+    await ui.waitFor(() => box().includes("needs git and am."));
+    if (!box().includes("xcode-select --install")) {
+      throw new Error("the by-hand command is not listed");
+    }
+    ui.seed({ launcher: { setup: { step: "Downloading git…", error: "" } } });
+    await ui.waitFor(() => box() === "Downloading git…");
+    ui.seed({ launcher: { missing: [], setup: { step: "", error: "" } } });
+    await ui.waitFor(() => !ui.document.querySelector(".missing"));
+  },
+);
+
+testUI(
+  App,
+  "a setup failure stays visible with no tools left to install",
+  async (ui) => {
+    const box = () => ui.document.querySelector(".missing")?.textContent ?? "";
+    ui.seed({
+      launcher: {
+        missing: [],
+        setup: { step: "", error: "pkexec: not authorized" },
+      },
+    });
+    await ui.waitFor(() => box().includes("pkexec: not authorized"));
+    await ui.waitFor(() => ui.absent("InstallButton")); // nothing left to install
+    ui.DismissButton.click();
+    await ui.waitFor(() => !ui.document.querySelector(".missing"));
+  },
+);
+
+testUI(
+  App,
+  "uninstall asks first; cancel keeps the app",
+  async (ui) => {
+    ui.seed({
+      launcher: {
+        runs: { amui: { ...blankRun(), commit: "a", remote: "a" } },
+      },
+    });
+    ui.MoreActionsForAmuiButton.click();
+    await ui.waitFor(() => ui.present("UninstallMenuitem"));
+    if (ui.UninstallMenuitem.disabled) {
+      throw new Error("uninstall should be enabled for an installed app");
+    }
+    ui.UninstallMenuitem.click();
+    await ui.waitFor(() => ui.present("CancelButton"));
+    ui.CancelButton.click();
+    await ui.waitFor(() => ui.absent("CancelButton"));
+    await ui.expectCell(
+      launcher,
+      (s: State) => s.registry.some((d) => d.id === "amui"),
+    );
   },
 );

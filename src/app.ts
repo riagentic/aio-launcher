@@ -1,13 +1,17 @@
 // Entry — wiring only.
 import { launcher } from "./cell.ts";
-import { aio } from "aio";
+import { aio, log } from "aio";
 import { toFileUrl } from "@std/path";
 
 const io = () => import("./launcher.server.ts");
 const { FROM_SOURCE, RELEASE_DIR } = await io();
 
+const warn = (what: string) => (e: unknown) =>
+  log.warn("launcher", `${what}: ${e instanceof Error ? e.message : e}`);
+
 await aio.run({
   ui: {
+    // style.css owns the look; aio's base still styles elements/.card/.row/.stack (hence "full")
     theme: "full",
     title: "AIO APPS LAUNCHER",
     width: 1200,
@@ -44,9 +48,16 @@ await aio.run({
     action: launcher.selfCheck.action(),
   }],
   onStart: async () => {
-    await launcher.scan();
-    void launcher.check(); // network — must not hold up boot
-    void launcher.selfCheck();
+    await launcher.scan().catch(warn("scan"));
+    launcher.check().catch(warn("update check")); // network — must not hold up boot
+    launcher.selfCheck().catch(warn("launcher release"));
+  },
+  // an update check fans out to 17 repos: its sync prefix clones the state once
+  perfBudget: {
+    methods: {
+      "launcher:check": { effect: 40 },
+      "launcher:selfCheck": { effect: 30 },
+    },
   },
   // a release build updates from the newest GitHub release, mirrored locally by
   // launcher.selfCheck (aio reads a directory; release assets are flat)

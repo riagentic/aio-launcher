@@ -1,16 +1,19 @@
 // Root — navbar + two screens.
 import type { JSX } from "aio";
 import { Link, Route } from "aio/air";
-import { ToastHost } from "aio/ui";
+import { toast, ToastHost, UiStyles } from "aio/ui";
 import { launcher } from "./cell.ts";
 import { Home } from "./ui/Home.tsx";
 import { Settings } from "./ui/Settings.tsx";
 import { GearIcon, Mark, RefreshIcon } from "./ui/icons.tsx";
 import { SelfUpdate } from "./ui/SelfUpdate.tsx";
 
+const fail = (e: Error) => toast(e.message, { variant: "error" });
+
 export default function App(): JSX.Element {
   return (
     <>
+      <UiStyles />
       <nav class="nav">
         <Link to="/" class="brand">
           <Mark />
@@ -25,8 +28,8 @@ export default function App(): JSX.Element {
           title="Check for updates"
           disabled={launcher.checking}
           onClick={() => {
-            launcher.check();
-            launcher.selfCheck();
+            launcher.check().catch(fail);
+            launcher.selfCheck().catch(fail);
           }}
         >
           <RefreshIcon spin={launcher.checking} />
@@ -53,7 +56,7 @@ export default function App(): JSX.Element {
               hour: "2-digit",
               minute: "2-digit",
             })
-          } · ${launcher.registry.length} apps · from GitHub`
+          } · ${launcher.registry.length} apps`
           : `${launcher.registry.length} apps`}
       </footer>
       <ToastHost />

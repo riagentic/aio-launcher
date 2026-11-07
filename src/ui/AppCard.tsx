@@ -48,7 +48,7 @@ const itemsOf = (d: AppDef, r?: Run): MenuItem[] => {
     { id: "profileDir", label: "Profile Directory" },
     { id: "reinstall", label: "Reinstall", disabled: !installed },
     { id: "uninstall", label: "Uninstall", disabled: !installed, danger: true },
-    { id: "repo", label: "Github repository", disabled: !webOf(d.repo) },
+    { id: "repo", label: "Repository", disabled: !webOf(d.repo) },
   ];
 };
 
@@ -76,8 +76,10 @@ export function AppCard(
 ): JSX.Element {
   const d = p.def, r = p.run, id = d.id, act = actionOf(r);
   const [asking, setAsking] = useLocal(false);
+  const [badShot, setBadShot] = useLocal(""); // a README image that 404s or is not an image
   const info = shownInfo(r);
   const shot = mediaUrl(id, r, "shot");
+  const showShot = !!shot && badShot !== shot;
   const label = goLabel(r);
   const go = () =>
     (act === "open" ? launcher.open(id) : launcher.install(id)).catch(fail);
@@ -99,10 +101,10 @@ export function AppCard(
             <button
               type="button"
               class="link"
-              aria-label={`GitHub page of ${d.name}`}
+              aria-label={`Repository page of ${d.name}`}
               onClick={() => launcher.reveal(id, "repo").catch(fail)}
             >
-              GitHub ↗
+              Repo ↗
             </button>
           )
           : null}
@@ -115,7 +117,7 @@ export function AppCard(
             <p class="muted">{d.about}</p>
           </div>
         </header>
-        {shot
+        {showShot
           ? (
             <button
               type="button"
@@ -123,7 +125,12 @@ export function AppCard(
               aria-label={`Screenshot of ${d.name}`}
               onClick={() => p.onZoom(shot)}
             >
-              <img src={shot} alt="" loading="lazy" />
+              <img
+                src={shot}
+                alt=""
+                loading="lazy"
+                onError={() => setBadShot(shot)}
+              />
             </button>
           )
           : (

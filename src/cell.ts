@@ -22,6 +22,7 @@ export type State = {
   checking: boolean;
   checkedAt: number; // last finished update check (ms, 0 = never)
   missing: { tool: string; how: string }[]; // not on PATH — installs cannot run
+  setup: { step: string; error: string }; // first-run setup of the missing tools
 };
 
 /** v1 entries had no extras/prebuild: a known app takes the defaults' values. */
@@ -82,6 +83,14 @@ const inTurn = <T>(f: () => Promise<T>): Promise<T> => {
   return p;
 };
 
+let releaseLine: Promise<unknown> = Promise.resolve();
+/** The launcher's own release mirror is one set of files: checks and updates must not race it. */
+const inRelease = <T>(f: () => Promise<T>): Promise<T> => {
+  const p = releaseLine.then(f);
+  releaseLine = p.catch(() => {});
+  return p;
+};
+
 /** Clone/fetch → build; the fingerprint and binary land in the run. */
 const setup = (d: AppDef, r: () => Run, x: Io): Promise<void> => {
   r().step = "Waiting for other installs…";
@@ -118,19 +127,21 @@ const V2_DEFAULTS = [
   "fjssm",
 ];
 
-/** Stored v1/v2 → v3. `s` arrives merged with the defaults, so `offered` is set here, not `??`-ed. */
+/** Stored v1/v2 → v4. `s` arrives merged with the defaults, so `offered` is set here, not `??`-ed. */
 export const migrate = (s: State, from: number): State => ({
   ...s,
   registry: (s.registry as V1[]).map(upgrade),
   offered: from < 3 ? V2_DEFAULTS : s.offered,
+  // v4: first-run setup progress (absent in a v3 store)
+  setup: (s as Partial<State>).setup ?? { step: "", error: "" },
 });
 
 const wipe = (r: Run) =>
   Object.assign(r, { commit: "", artifact: "", info: blankInfo() });
 
 export const launcher = cell("launcher", {
-  version: 3,
-  // v2: entries gained extras + prebuild · v3: `offered` (see V2_DEFAULTS)
+  version: 4,
+  // v2: entries gained extras + prebuild · v3: `offered` (see V2_DEFAULTS) · v4: `setup`
   onMigrate: migrate,
   state: {
     registry: DEFAULT_APPS,
@@ -140,6 +151,7 @@ export const launcher = cell("launcher", {
     checking: false,
     checkedAt: 0,
     missing: [],
+    setup: { step: "", error: "" },
   } as State,
   persist: { include: ["registry", "offered", "appsDir"] },
   long: [
@@ -151,16 +163,33 @@ export const launcher = cell("launcher", {
     "check",
     "selfCheck",
     "selfUpdate",
+    "installTools",
+    "scan",
+    "setAppsDir",
   ],
   args: {
     reveal: [null, (v) => PLACES.includes(v as Place) || "unknown place"],
   },
-  concurrency: { check: "first", scan: "newest" },
+  concurrency: {
+    check: "first",
+    scan: "newest",
+    installTools: "first",
+    selfCheck: "first",
+    selfUpdate: "first",
+  },
   methods: {
     addApp(s, d: AppDef) {
       const why = checkDef(d, s.registry);
       if (why !== true) throw new Error(why);
-      s.registry.push(d);
+      s.registry.push({
+        id: d.id,
+        name: d.name.trim(),
+        repo: d.repo.trim(),
+        dir: d.dir,
+        about: d.about.trim(),
+        extras: [...d.extras],
+        prebuild: d.prebuild,
+      });
     },
     removeApp(s, id: string) {
       if (s.runs[id]?.busy) throw new Error(`${id} is busy`);
@@ -168,6 +197,9 @@ export const launcher = cell("launcher", {
       delete s.runs[id];
     },
     async setAppsDir(s, dir: string) {
+      if (typeof dir !== "string") {
+        throw new Error("install folder must be text");
+      }
       if (Object.values(s.runs).some((r) => r.busy)) {
         throw new Error("wait for running installs");
       }
@@ -195,7 +227,9 @@ export const launcher = cell("launcher", {
       try {
         const defs = s.registry.map((d) => ({ ...d })), dir = s.appsDir;
         const { remoteHead, remoteInfo, missingTools } = await io();
+        const before = s.missing.map((m) => m.tool).join();
         s.missing = await missingTools();
+        if (s.missing.map((m) => m.tool).join() !== before) s.setup.error = ""; // that failure is past
         await Promise.all(defs.map(async (d) => {
           const head = await remoteHead(d).then(
             (h) => ({ h, e: "" }),
@@ -222,7 +256,27 @@ export const launcher = cell("launcher", {
     /** Install or update: clone/fetch → am fix → deno task build --targets=electron. */
     async install(s, id: string) {
       s.missing = await (await io()).missingTools();
+      // aio-ok: just refreshed above — this is the new value, not a stale read
+      if (!s.missing.length) s.setup.error = ""; // installed by hand since the last check
       await job(s, id, "Downloading…", setup);
+    },
+    /** Install the tools `missing` names: git (+ curl on Linux), then aio's installer (deno + am). */
+    async installTools(s) {
+      s.setup = { step: "Starting…", error: "" };
+      try {
+        const x = await io();
+        await x.setupTools((step) => (s.setup.step = step));
+      } catch (e) {
+        s.setup.error = msg(e);
+      } finally {
+        s.setup.step = "";
+        const left = await io().then((x) => x.missingTools()).catch(() => null);
+        if (left) s.missing = left; // a failed re-read keeps the last list
+      }
+    },
+    /** Dismiss a setup error nothing is left to install for. */
+    dismissSetup(s) {
+      s.setup = { step: "", error: "" };
     },
     /** Update every app that has one: all queue at once, `inTurn` builds one at a time. */
     async updateAll(s) {
@@ -232,20 +286,26 @@ export const launcher = cell("launcher", {
     },
     /** The launcher's own update: mirror the newest GitHub release, let aio's updater judge it. */
     async selfCheck() {
-      const x = await io();
-      if (x.FROM_SOURCE) return;
-      await x.mirrorRelease(false);
-      await updates.check();
+      const run = inRelease(async () => {
+        const x = await io();
+        if (x.FROM_SOURCE) return;
+        await x.mirrorRelease(false);
+        await updates.check();
+      });
+      await run;
     },
     /** Download that release and hand it to aio's updater: verify, swap, restart. */
     async selfUpdate() {
-      const x = await io();
-      if (x.FROM_SOURCE) {
-        throw new Error("running from source — update with git pull");
-      }
-      await x.mirrorRelease(true);
-      await updates.check();
-      await updates.apply();
+      const run = inRelease(async () => {
+        const x = await io();
+        if (x.FROM_SOURCE) {
+          throw new Error("running from source — update with git pull");
+        }
+        await x.mirrorRelease(true);
+        await updates.check();
+        await updates.apply();
+      });
+      await run;
     },
     /** Delete the app's files, then install it fresh. */
     async reinstall(s, id: string) {
