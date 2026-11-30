@@ -7,9 +7,13 @@ import {
   type AppDef,
   goLabel,
   mediaUrl,
+  onlyLabel,
+  OS_LABEL,
+  osTags,
   type Place,
   readmeOf,
   type Run,
+  runsOn,
   shownInfo,
   versionLabel,
   webOf,
@@ -38,15 +42,15 @@ const status = (r?: Run): string =>
     ? `Updated ${day(r.info.date)}`
     : "Installed";
 
-/** The "..." menu, in the order the user asked for. */
-const itemsOf = (d: AppDef, r?: Run): MenuItem[] => {
+/** The "..." menu, in the order the user asked for. `ok` = runs on this system. */
+const itemsOf = (d: AppDef, r: Run | undefined, ok: boolean): MenuItem[] => {
   const idle = !r?.busy, installed = idle && !!r?.commit;
   return [
     { id: "readme", label: "Readme", disabled: !readmeOf(d) },
-    { id: "open", label: "Open", disabled: !idle || !r?.artifact },
+    { id: "open", label: "Open", disabled: !ok || !idle || !r?.artifact },
     { id: "appDir", label: "App Directory", disabled: !installed },
     { id: "profileDir", label: "Profile Directory" },
-    { id: "reinstall", label: "Reinstall", disabled: !installed },
+    { id: "reinstall", label: "Reinstall", disabled: !ok || !installed },
     { id: "uninstall", label: "Uninstall", disabled: !installed, danger: true },
     { id: "repo", label: "Repository", disabled: !webOf(d.repo) },
   ];
@@ -75,12 +79,13 @@ export function AppCard(
   p: { def: AppDef; run?: Run; onZoom: (src: string) => void },
 ): JSX.Element {
   const d = p.def, r = p.run, id = d.id, act = actionOf(r);
+  const ok = runsOn(d, launcher.host);
   const [asking, setAsking] = useLocal(false);
   const [badShot, setBadShot] = useLocal(""); // a README image that 404s or is not an image
   const info = shownInfo(r);
   const shot = mediaUrl(id, r, "shot");
   const showShot = !!shot && badShot !== shot;
-  const label = goLabel(r);
+  const label = ok ? goLabel(r) : onlyLabel(d);
   const go = () =>
     (act === "open" ? launcher.open(id) : launcher.install(id)).catch(fail);
   const pick = (what: string) =>
@@ -92,9 +97,19 @@ export function AppCard(
       ? Promise.resolve(setAsking(true))
       : launcher.reveal(id, what as Place)).catch(fail);
   return (
-    <article class={`app ${act}`}>
+    <article class={`app ${act} ${ok ? "" : "off"}`}>
       <div class="strip mono">
         <span class="ver">{versionLabel(r) || "—"}</span>
+        <span
+          class="os"
+          aria-label={`Runs on ${osTags(d).map((o) => OS_LABEL[o]).join(", ")}`}
+        >
+          {osTags(d).map((o) => (
+            <span key={o} class={`tag ${o === launcher.host ? "here" : ""}`}>
+              {OS_LABEL[o]}
+            </span>
+          ))}
+        </span>
         <span class="grow" />
         {webOf(d.repo)
           ? (
@@ -141,18 +156,34 @@ export function AppCard(
         {act === "update" ? <span class="badge">Update available</span> : null}
         <p class={`status ${r?.busy ? "busy" : ""}`}>
           {status(r)}
-          {info.aio && !r?.busy ? ` · aio ${info.aio}` : ""}
+          {info.aio && !r?.busy ? ` · ${info.kind} ${info.aio}` : ""}
         </p>
         {r?.error ? <pre class="error">{r.error}</pre> : null}
+        {r?.lacks.length && !r.busy
+          ? (
+            <p class="lacks">
+              Needs {r.lacks.join(", ")}{" "}
+              <button
+                type="button"
+                t={`fix-${id}`}
+                aria-label={`Fix ${d.name}`}
+                onClick={() => launcher.fix(id).catch(fail)}
+              >
+                Fix
+              </button>
+            </p>
+          )
+          : null}
         <div class="actions">
           <button
             type="button"
             class={`go ${
-              act === "update" || act === "install" ? "primary" : ""
+              ok && (act === "update" || act === "install") ? "primary" : ""
             }`}
             t={`go-${id}`}
             aria-label={`${label} ${d.name}`}
-            disabled={act === "busy"}
+            title={ok ? undefined : `${d.name} does not run on this system`}
+            disabled={!ok || act === "busy"}
             onClick={go}
           >
             {label}
@@ -161,7 +192,7 @@ export function AppCard(
             class="more"
             trigger="…"
             label={`More actions for ${d.name}`}
-            items={itemsOf(d, r)}
+            items={itemsOf(d, r, ok)}
             onSelect={pick}
           />
         </div>

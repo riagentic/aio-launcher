@@ -1,6 +1,6 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { testCell } from "aio/testing";
-import { DEFAULT_APPS } from "../src/apps.ts";
+import { type AppDef, blankRun, DEFAULT_APPS } from "../src/apps.ts";
 import { launcher, migrate, type State } from "../src/cell.ts";
 
 const app = {
@@ -11,6 +11,8 @@ const app = {
   about: "",
   extras: [],
   prebuild: "",
+  os: [],
+  needs: [],
 };
 
 testCell(launcher, "add, refuse, remove", async (t) => {
@@ -25,6 +27,21 @@ testCell(launcher, "add, refuse, remove", async (t) => {
   t.send.removeApp("demo");
   t.expect.state((s) => !s.registry.some((d) => d.id === "demo"));
 });
+
+testCell(
+  launcher,
+  "an app is not installed or opened on a system it does not run on",
+  async (t) => {
+    t.init({
+      host: "windows",
+      runs: { nvpulse: { ...blankRun(), commit: "a", artifact: "/x" } },
+    });
+    await t.expect.rejects(() => t.send.install("nvpulse"), /does not run/);
+    await t.expect.rejects(() => t.send.reinstall("nvpulse"), /does not run/);
+    await t.expect.rejects(() => t.send.open("nvpulse"), /does not run/);
+    t.expect.state((s) => !s.runs.nvpulse!.busy);
+  },
+);
 
 testCell(launcher, "dismissSetup clears a leftover setup error", (t) => {
   t.init({ setup: { step: "Downloading git…", error: "failed" } });
@@ -202,6 +219,7 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
     checkedAt: 0,
     missing: [],
     setup: { step: "", error: "" },
+    host: "",
   };
   const ids = (from: number) => migrate(s, from).offered;
   assertEquals(ids(2).includes("amui"), true);
@@ -209,6 +227,15 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
     assertEquals(ids(2).includes(id), false); // added after v2
   }
   assertEquals(ids(3), ["x"]);
+});
+
+Deno.test("migrate: a v4 store's entries gain os (a known app the default's, others everywhere)", () => {
+  const strip = ({ os: _, needs: _n, ...d }: AppDef) => d;
+  const mine = { ...strip(DEFAULT_APPS[0]!), id: "mine" };
+  const old = {
+    registry: [strip(DEFAULT_APPS.find((d) => d.id === "fixable")!), mine],
+  } as unknown as State;
+  assertEquals(migrate(old, 4).registry.map((d) => d.os), [["linux"], []]);
 });
 
 Deno.test("migrate: a v3 store keeps its list and gains the setup box", () => {

@@ -1,8 +1,9 @@
 # AIO APPS LAUNCHER
 
-Install, update and open [aio](https://github.com/riagentic/aio) desktop apps
-from one window. Each app is cloned from git and built on your machine — 17 apps
-out of the box, or add any git repo.
+Install, update and open [aio](https://github.com/riagentic/aio) and
+[aio-rs](https://github.com/riagentic/aio-rs) desktop apps from one window. Each
+app is cloned from git and built on your machine — 18 apps out of the box, or
+add any git repo.
 
 **Download:**
 [latest release](https://github.com/riagentic/aio-launcher/releases/latest) —
@@ -12,7 +13,10 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 
 ## Features
 
-- 🧩 One card per app: icon, screenshot, version, aio version, last update
+- 🧩 One card per app: icon, screenshot, version, aio / aio-rs version, last
+  update
+- 🖥️ OS tags: where each app runs; on any other system its card stays, its
+  button disabled
 - ▶️ One button: **Install** → **Update to vX** → **Open**
 - ⋯ Menu: Readme · Open · App / Profile directory · Reinstall · Uninstall ·
   Repository
@@ -21,6 +25,8 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 - ⚙️ Settings: install folder, add / remove apps (any git repo, subfolder, extra
   repos, pre-build task)
 - 🛎️ Tray icon — closing the window keeps it running
+- 🔧 **Fix**: an app that misses a tool it calls (yt-dlp, ffmpeg, mtr, Claude
+  Code) gets it with one click; a fresh install gets it by itself
 - ⬆️ Updates itself: a release build shows **Update launcher to vX** when a
   newer GitHub release is out (run from source: `git pull`)
 
@@ -41,10 +47,13 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 | [mdview](https://github.com/riagentic/mdview)                 | Markdown viewer                                |
 | [mushradar](https://github.com/riagentic/mushradar)           | Mushroom forecast map of Czechia               |
 | [netmap](https://github.com/riagentic/netmap)                 | Local network and internet path map            |
+| [nvpulse](https://github.com/riagentic/nvpulse)               | NVIDIA GPU monitor and tuner                   |
 | [protector](https://github.com/riagentic/protector)           | Keeps your workstation from freezing           |
 | [Space Invaders](https://github.com/riagentic/space-invaders) | Neon arcade game                               |
 | [spacy](https://github.com/riagentic/spacy)                   | Where your disk space went                     |
 | [writy](https://github.com/riagentic/writy)                   | Documents, sheets and slides in one .html file |
+
+Linux only: cc · fixable · nvpulse · protector
 
 ## Requirements
 
@@ -58,6 +67,19 @@ shows **Install** and gets it:
   installer
 - 🪟 Windows: portable git (MinGit, checksum-pinned, no admin) into
   `~/.aio-launcher/tools`, then aio's installer
+
+What one app needs on top comes with its install, when missing:
+
+- 🦀 Rust (aio-rs apps, protector): a C compiler from your package manager
+  (Linux, with `mksquashfs`; your password) or Apple's Command Line Tools,
+  rustup, and for an aio-rs app `ax` from aio-rs's installer, at least the
+  version the app pins. Windows: portable gcc (w64devkit, checksum-pinned) and a
+  Rust of the launcher's own in `~/.aio-launcher/tools` — no admin, no Visual
+  Studio
+- 🎬 yt-dlp (its release's checksums) and ffmpeg (checksum-pinned) into
+  `~/.aio-launcher/tools/bin`; yours, if on the PATH, wins
+- 🧭 mtr from your package manager (Linux, netmap), Claude Code from its
+  official installer (cc; signing in is yours)
 
 Downloads come only from GitHub and the official installers; the log is
 `~/.aio-launcher/tools/setup.log`. By hand instead:
@@ -96,12 +118,16 @@ manifests to the GitHub release — what a release build's updater reads.
 3. `deno task <pre-build>` if set
 4. `deno task build --targets=electron` → the Electron artifact in `dist/`
 
+An aio-rs app: `ax build` (Linux: `--appimage`) in the launcher's own build
+folder, `<apps>/.target` (shared by its aio-rs apps; ax's per-machine one
+refuses a second checkout of an app).
+
 One install runs at a time; the others wait their turn.
 
-Card info comes from the app's own files: `deno.json` (`version`, `aioVersion`),
-its icon (`src/icon.svg|png`, `assets/icon.*`), and the first image in its
-`README.md` (or `docs/screenshot.png`). Apps not yet installed are read from
-GitHub.
+Card info comes from the app's own files: `deno.json` (`version`, `aioVersion`)
+or `aio.toml` (`[app] version`) + `Cargo.toml` (aio-rs's pin), its icon
+(`src/icon.svg|png`, `assets/icon.*`), and the first image in its `README.md`
+(or `docs/screenshot.png`). Apps not yet installed are read from GitHub.
 
 ## Develop
 
@@ -109,7 +135,7 @@ GitHub.
 deno task check && deno task lint && deno task test
 ```
 
-**Tests:** 29 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
+**Tests:** 41 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
 workflow builds and publishes releases; it does not run the tests.
 
 ## License

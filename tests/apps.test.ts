@@ -8,11 +8,15 @@ import {
   goLabel,
   idOf,
   mediaUrl,
+  onlyLabel,
+  osTags,
   pickArtifact,
   profileIdOf,
   rawOf,
   readmeOf,
   repoName,
+  rsVersionsOf,
+  runsOn,
   shotOf,
   sourcesOf,
   versionLabel,
@@ -60,6 +64,8 @@ Deno.test("checkDef refuses what would reach git or the filesystem", () => {
     about: "",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   };
   assertEquals(checkDef(d, DEFAULT_APPS), true);
   assertEquals(checkDef({ ...d, dir: "sub/app" }, []), true);
@@ -86,6 +92,8 @@ Deno.test("checkDef refuses a malformed wire entry", () => {
     about: "",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   };
   assertEquals(checkDef(null as never, []), "app entry must be an object");
   assertEquals(checkDef({ ...d, name: "" }, []), "app needs a title");
@@ -94,6 +102,39 @@ Deno.test("checkDef refuses a malformed wire entry", () => {
   assertEquals(typeof checkDef({ ...d, dir: 1 as never }, []), "string");
   assertEquals(typeof checkDef({ ...d, extras: "x" as never }, []), "string");
   assertEquals(typeof checkDef({ ...d, prebuild: 1 as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, os: "linux" as never }, []), "string");
+  assertEquals(typeof checkDef({ ...d, os: ["beos" as never] }, []), "string");
+  assertEquals(typeof checkDef({ ...d, os: ["linux", "linux"] }, []), "string");
+  assertEquals(checkDef({ ...d, os: ["linux", "darwin"] }, []), true);
+});
+
+Deno.test("os: where an app runs, its tags, the disabled button's text", () => {
+  const any = DEFAULT_APPS.find((d) => d.id === "calcaio")!;
+  const nv = DEFAULT_APPS.find((d) => d.id === "nvpulse")!;
+  assertEquals(runsOn(any, "windows"), true);
+  assertEquals(runsOn(nv, "linux"), true);
+  assertEquals(runsOn(nv, "windows"), false);
+  assertEquals(runsOn(nv, ""), true); // OS not known yet: nothing refused
+  assertEquals(osTags(any), ["linux", "darwin", "windows"]);
+  assertEquals(osTags({ ...nv, os: ["windows", "linux"] }), [
+    "linux",
+    "windows",
+  ]);
+  assertEquals(onlyLabel(nv), "Linux only");
+});
+
+Deno.test("rsVersionsOf: aio.toml's version, aio-rs's pin from Cargo.toml", () => {
+  const app = { app: { id: "x", version: "1.0" } };
+  const git = { package: "aio-rs", git: "https://x", tag: "v0.4.1" };
+  assertEquals(rsVersionsOf(app, { dependencies: { aio: git } }), {
+    version: "1.0",
+    aio: "0.4.1",
+  });
+  assertEquals(
+    rsVersionsOf(app, { workspace: { dependencies: { "aio-rs": "0.5" } } }),
+    { version: "1.0", aio: "0.5" },
+  );
+  assertEquals(rsVersionsOf(null, null), { version: "", aio: "" });
 });
 
 Deno.test("extras: folder names, sources, and refusals", () => {
@@ -232,6 +273,14 @@ Deno.test("pickArtifact: the file that opens on each OS", () => {
   assertEquals(pickArtifact(f, "windows"), "a.exe"); // not the zip
   assertEquals(pickArtifact(f, "darwin"), "a.app.tar.gz");
   assertEquals(pickArtifact(["a.zip"], "linux"), "");
+  // ax (aio-rs) on Linux: the AppImage, not the bundle tarball
+  assertEquals(
+    pickArtifact(
+      ["n-1.0.1-linux-x64.tar.gz", "n-1.0.1-x86_64.AppImage"],
+      "linux",
+    ),
+    "n-1.0.1-x86_64.AppImage",
+  );
 });
 
 Deno.test("withNewDefaults: adds unseen defaults, never re-adds a removed one", () => {

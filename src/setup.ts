@@ -24,14 +24,42 @@ export const stepLabel = (os: string, step: Step): string =>
     ? "Installing git — finish Apple's installer window…"
     : "Downloading git…";
 
+/** One manager's command(s) that install `names` (its own package names). */
+const install: Record<string, (names: string) => string[]> = {
+  "apt-get": (n) => ["apt-get update", `apt-get install -y ${n}`],
+  dnf: (n) => [`dnf install -y ${n}`],
+  pacman: (n) => [`pacman -S --needed --noconfirm ${n}`],
+  zypper: (n) => [`zypper --non-interactive install ${n}`],
+};
+const table = (names: Record<string, string>): Record<string, string[]> =>
+  Object.fromEntries(
+    Object.entries(names).map(([pm, n]) => [pm, install[pm]!(n)]),
+  );
+
 const PKG = "git curl unzip"; // unzip: deno ships as a .zip
 /** Linux package managers, by the program that proves one, and the commands that install PKG. */
-export const PACKAGE_MANAGERS: Record<string, string[]> = {
-  "apt-get": ["apt-get update", `apt-get install -y ${PKG}`],
-  dnf: [`dnf install -y ${PKG}`],
-  pacman: [`pacman -S --needed --noconfirm ${PKG}`],
-  zypper: [`zypper --non-interactive install ${PKG}`],
-};
+export const PACKAGE_MANAGERS = table({
+  "apt-get": PKG,
+  dnf: PKG,
+  pacman: PKG,
+  zypper: PKG,
+});
+
+/** Rust builds: a C compiler + linker, and mksquashfs (ax packs AppImages with it). */
+export const RUST_PACKAGES = table({
+  "apt-get": "build-essential squashfs-tools",
+  dnf: "gcc squashfs-tools",
+  pacman: "base-devel squashfs-tools",
+  zypper: "gcc squashfs",
+});
+
+/** netmap's route view. */
+export const MTR_PACKAGES = table({
+  "apt-get": "mtr-tiny",
+  dnf: "mtr",
+  pacman: "mtr",
+  zypper: "mtr",
+});
 
 /** The same commands for a person to paste into a terminal. */
 export const sudoLine = (cmds: string[]): string =>

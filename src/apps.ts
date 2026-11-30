@@ -1,7 +1,22 @@
 // Pure app-list logic — shared by the cell, the server module, and the UI.
 
+import { type Need, NEEDS } from "./needs.ts";
+
+/** Where an app can run: the desktops by Deno.build.os name, then the phones (shown, not launched from here). */
+export const OSES = ["linux", "darwin", "windows", "android", "ios"] as const;
+export type Os = typeof OSES[number];
+export const DESKTOPS: readonly Os[] = ["linux", "darwin", "windows"];
+export const OS_LABEL: Record<Os, string> = {
+  linux: "Linux",
+  darwin: "macOS",
+  windows: "Windows",
+  android: "Android",
+  ios: "iOS",
+};
+
 /** One entry of the app list. `dir` = the app's folder inside the repo ("" = root).
- *  `extras` = repos cloned beside it (build-time data); `prebuild` = a deno task run before the build. */
+ *  `extras` = repos cloned beside it (build-time data); `prebuild` = a deno task run before the build;
+ *  `os` = where it runs ([] = every desktop); `needs` = what it needs beside git, deno and am. */
 export type AppDef = {
   id: string;
   name: string;
@@ -10,6 +25,8 @@ export type AppDef = {
   about: string;
   extras: string[];
   prebuild: string;
+  os: Os[];
+  needs: Need[];
 };
 
 /** What the launcher knows about one app on this machine. */
@@ -17,6 +34,7 @@ export type Run = {
   commit: string; // checked-out HEAD ("" = not installed)
   remote: string; // remote HEAD from the last check ("" = unknown)
   artifact: string; // built binary path ("" = not built)
+  lacks: string[]; // needs this machine misses (installed apps only)
   busy: boolean;
   step: string;
   error: string;
@@ -24,11 +42,15 @@ export type Run = {
   latest: Info; // from the remote HEAD (last check)
 };
 
-/** What an app says about itself: deno.json + README + icon file. "" = unknown. */
+/** The framework an app is built on: aio (deno.json) or aio-rs (aio.toml). */
+export type Kind = "aio" | "aio-rs";
+
+/** What an app says about itself: deno.json / aio.toml + README + icon file. "" = unknown. */
 export type Info = {
   rev: string; // commit it was read at ("" = never read)
+  kind: Kind;
   version: string;
-  aio: string; // aio version the app is built on
+  aio: string; // aio / aio-rs version the app is built on
   icon: string; // file path inside the app folder
   shot: string; // screenshot path inside the app folder
   date: string; // commit date, ISO
@@ -51,6 +73,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "aio app manager",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "mdview",
@@ -60,6 +84,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Markdown viewer",
     extras: [],
     prebuild: "",
+    os: ["linux", "darwin", "windows", "android"],
+    needs: [],
   },
   {
     id: "bsv",
@@ -69,6 +95,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Bible Source Version reader",
     extras: ["https://github.com/riagentic/word"], // bible/word -> ../../word
     prebuild: "text",
+    os: ["linux", "darwin", "windows", "android"],
+    needs: [],
   },
   {
     id: "fixable",
@@ -78,6 +106,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Linux desktop health checks",
     extras: [],
     prebuild: "",
+    os: ["linux"],
+    needs: [],
   },
   {
     id: "mushradar",
@@ -87,6 +117,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Mushroom forecast map of Czechia",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "cc",
@@ -96,6 +128,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Claude Control: Claude Code across projects",
     extras: [],
     prebuild: "",
+    os: ["linux"],
+    needs: ["claude"],
   },
   {
     id: "spacy",
@@ -105,6 +139,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Where your disk space went",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "netmap",
@@ -114,6 +150,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Local network and internet path map",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: ["mtr"],
   },
   {
     id: "machine",
@@ -123,6 +161,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Live hardware monitor for your PC",
     extras: [],
     prebuild: "wasm", // rebuilds src/syscalls.wasm with Rust; keeps the committed one without
+    os: [],
+    needs: [],
   },
   {
     id: "llama-master",
@@ -132,15 +172,19 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Get, fit, run and chat with llama.cpp models",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "protector",
     name: "protector",
     repo: "https://github.com/riagentic/protector",
     dir: "",
-    about: "Keeps your workstation from freezing", // the protectord service installs separately
+    about: "Keeps your workstation from freezing",
     extras: [],
-    prebuild: "",
+    prebuild: "service",
+    os: ["linux"],
+    needs: ["rust"], // protectord, its daemon
   },
   {
     id: "writy",
@@ -150,6 +194,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Documents, sheets and slides in one .html file",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "fjssm",
@@ -159,6 +205,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Fuzzy job shop scheduling (FJSS Maker)",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "ayd",
@@ -168,6 +216,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "YouTube video downloader (yt-dlp)",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: ["yt-dlp", "ffmpeg"],
   },
   {
     id: "calcaio",
@@ -177,6 +227,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Scientific calculator",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "space-invaders",
@@ -186,6 +238,8 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "Neon arcade game",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
   },
   {
     id: "gt",
@@ -195,16 +249,32 @@ export const DEFAULT_APPS: AppDef[] = [
     about: "World news on a 3D globe",
     extras: [],
     prebuild: "",
+    os: [],
+    needs: [],
+  },
+  {
+    id: "nvpulse",
+    name: "nvpulse",
+    repo: "https://github.com/riagentic/nvpulse",
+    dir: "",
+    about: "NVIDIA GPU monitor and tuner",
+    extras: [],
+    prebuild: "",
+    os: ["linux"], // NVML + pkexec + systemd
+    needs: [],
   },
 ];
 
-/** Defaults not offered yet join the list; one the user removed stays removed. */
+/** Entries of the catalog are refreshed from it. Defaults not offered yet join the list; one the user removed stays removed. */
 export const withNewDefaults = (
   registry: AppDef[],
   offered: string[],
 ): { registry: AppDef[]; offered: string[] } => ({
   registry: [
-    ...registry,
+    // a catalog app follows the catalog (its systems, needs, build step), not its stored copy
+    ...registry.map((d) =>
+      DEFAULT_APPS.find((x) => x.id === d.id && x.repo === d.repo) ?? d
+    ),
     ...DEFAULT_APPS.filter((d) =>
       !offered.includes(d.id) && !registry.some((x) => x.id === d.id)
     ),
@@ -223,6 +293,7 @@ export const blankRun = (): Run => ({
   commit: "",
   remote: "",
   artifact: "",
+  lacks: [],
   busy: false,
   step: "",
   error: "",
@@ -232,12 +303,25 @@ export const blankRun = (): Run => ({
 
 export const blankInfo = (): Info => ({
   rev: "",
+  kind: "aio",
   version: "",
   aio: "",
   icon: "",
   shot: "",
   date: "",
 });
+
+/** Whether `d` runs on `host` ("" = not known yet: no reason to refuse). */
+export const runsOn = (d: AppDef, host: string): boolean =>
+  !host || !d.os.length || d.os.includes(host as Os);
+
+/** The OS tags a card shows, in OSES order. */
+export const osTags = (d: AppDef): Os[] =>
+  OSES.filter((o) => (d.os.length ? d.os : DESKTOPS).includes(o));
+
+/** The disabled button's text on an OS the app does not run on: "Linux only". */
+export const onlyLabel = (d: AppDef): string =>
+  `${osTags(d).map((o) => OS_LABEL[o]).join(" · ")} only`;
 
 /** The one button: what clicking it does now. */
 export const actionOf = (r?: Run): Action =>
@@ -308,6 +392,14 @@ export const checkDef = (d: AppDef, list: AppDef[]): true | string => {
     (d.prebuild !== "" && !/^\w[\w:.-]*$/.test(d.prebuild))
   ) return "build step must be a deno task name";
   if (
+    !Array.isArray(d.os) || new Set(d.os).size !== d.os.length ||
+    !d.os.every((o) => OSES.includes(o))
+  ) return `systems must be some of ${OSES.join(", ")}`;
+  if (
+    !Array.isArray(d.needs) || new Set(d.needs).size !== d.needs.length ||
+    !d.needs.every((n) => NEEDS.includes(n))
+  ) return `needs must be some of ${NEEDS.join(", ")}`;
+  if (
     sourcesOf(d).some((src) =>
       list.some((x) =>
         sourcesOf(x).some((o) => o.dir === src.dir && o.repo !== src.repo)
@@ -345,6 +437,32 @@ export const profileIdOf = (
     [str(cfg.appId), str(cfg.title), str(cfg.name).split("/").pop()]
       .find(Boolean) ?? folder,
   );
+
+type Toml = Record<string, unknown>;
+const obj = (v: unknown): Toml =>
+  v && typeof v === "object" && !Array.isArray(v) ? v as Toml : {};
+
+/** aio-rs app: version from aio.toml's [app]; aio-rs's from Cargo.toml's dependency (tag, else version). */
+export const rsVersionsOf = (
+  cfg: Toml | null,
+  cargo: Toml | null,
+): Pick<Info, "version" | "aio"> => {
+  const deps = {
+    ...obj(obj(cargo?.workspace).dependencies),
+    ...obj(cargo?.dependencies),
+  };
+  const dep = Object.entries(deps).find(([k, v]) =>
+    k === "aio-rs" || obj(v).package === "aio-rs"
+  )?.[1];
+  return {
+    version: str(obj(cfg?.app).version).replace(/^v/, ""),
+    aio:
+      (typeof dep === "string"
+        ? dep
+        : str(obj(dep).tag) || str(obj(dep).version))
+        .replace(/^v/, ""),
+  };
+};
 
 /** Where aio apps keep their icon, best first (.aio/build is the generated one). */
 export const ICONS = [

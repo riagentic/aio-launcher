@@ -30,6 +30,33 @@ testUI(
 
 testUI(
   App,
+  "an app for another system shows its tags and a disabled button",
+  async (ui) => {
+    ui.seed({ launcher: { host: "windows" } });
+    await ui.waitFor(() => ui["go-nvpulse"].text === "Linux only");
+    if (!ui["go-nvpulse"].disabled) throw new Error("should be disabled");
+    if (ui["go-mdview"].disabled) throw new Error("mdview runs everywhere");
+    const tags = (id: string) =>
+      ui.document.querySelector(`[aria-label="Runs on ${id}"]`)?.textContent;
+    if (tags("Linux") !== "Linux") throw new Error(`tags: ${tags("Linux")}`);
+  },
+);
+
+testUI(App, "an installed app that misses a tool offers Fix", async (ui) => {
+  ui.seed({
+    launcher: {
+      host: "linux",
+      runs: {
+        ayd: { ...blankRun(), commit: "a", artifact: "/x", lacks: ["yt-dlp"] },
+      },
+    },
+  });
+  await ui.waitFor(() => ui["fix-ayd"].text === "Fix");
+  if (ui["go-ayd"].disabled) throw new Error("Open stays available");
+});
+
+testUI(
+  App,
   '"..." menu: not-installed app offers only web items',
   async (ui) => {
     ui.MoreActionsForAmuiButton.click();

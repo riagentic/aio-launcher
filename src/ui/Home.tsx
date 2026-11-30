@@ -2,7 +2,7 @@
 import type { JSX } from "aio";
 import { Link, useLocal } from "aio/air";
 import { toast } from "aio/ui";
-import { actionOf, type Sort, viewOf } from "../apps.ts";
+import { actionOf, runsOn, type Sort, viewOf } from "../apps.ts";
 import { launcher } from "../cell.ts";
 import { AppCard } from "./AppCard.tsx";
 import { Setup } from "./Setup.tsx";
@@ -37,8 +37,9 @@ export function Home(): JSX.Element {
     );
   }
   const updates =
-    launcher.registry.filter((d) => actionOf(launcher.runs[d.id]) === "update")
-      .length;
+    launcher.registry.filter((d) =>
+      runsOn(d, launcher.host) && actionOf(launcher.runs[d.id]) === "update"
+    ).length;
   const shown = viewOf(launcher.registry, launcher.runs, q, sort);
   return (
     <>

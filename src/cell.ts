@@ -11,6 +11,7 @@ import {
   type Place,
   PLACES,
   type Run,
+  runsOn,
   withNewDefaults,
 } from "./apps.ts";
 
@@ -23,31 +24,49 @@ export type State = {
   checkedAt: number; // last finished update check (ms, 0 = never)
   missing: { tool: string; how: string }[]; // not on PATH — installs cannot run
   setup: { step: string; error: string }; // first-run setup of the missing tools
+  host: string; // the server's OS (Deno.build.os); "" until the first scan
 };
 
-/** v1 entries had no extras/prebuild: a known app takes the defaults' values. */
-type V1 = Omit<AppDef, "extras" | "prebuild"> & Partial<AppDef>;
+/** v1 entries had no extras/prebuild, v4 ones no os: a known app takes the defaults' values. */
+type V1 =
+  & Omit<AppDef, "extras" | "prebuild" | "os" | "needs">
+  & Partial<AppDef>;
 const upgrade = (d: V1): AppDef => {
-  const base: Pick<AppDef, "extras" | "prebuild"> =
-    DEFAULT_APPS.find((x) => x.id === d.id) ?? { extras: [], prebuild: "" };
+  const base: Pick<AppDef, "extras" | "prebuild" | "os" | "needs"> =
+    DEFAULT_APPS.find((x) => x.id === d.id) ??
+      { extras: [], prebuild: "", os: [], needs: [] };
   return { ...base, ...d };
 };
 
 const io = () => import("./launcher.server.ts");
+const needs = () => import("./needs.server.ts");
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Fold what is on disk into the runs; an app mid-install keeps its own view. */
 async function rescan(s: State): Promise<void> {
   Object.assign(s, withNewDefaults(s.registry, s.offered));
-  const found = await (await io()).scan(
+  const x = await io(), { lacking } = await needs();
+  s.host = x.OS;
+  const found = await x.scan(
     s.appsDir,
     s.registry.map((d) => ({ ...d })),
   );
   for (const [id, f] of Object.entries(found)) {
     const r = (s.runs[id] ??= blankRun());
     if (!r.busy) Object.assign(r, f);
+    const d = f.commit && s.registry.find((x) => x.id === id);
+    const lacks = d ? await lacking({ ...d }) : [];
+    if (s.runs[id]) s.runs[id]!.lacks = lacks;
   }
 }
+
+/** Installing or opening an app on a system it does not run on is refused. */
+const mustRun = (s: State, id: string): void => {
+  const d = s.registry.find((x) => x.id === id);
+  if (d && !runsOn(d, s.host)) {
+    throw new Error(`${d.name} does not run on this system`);
+  }
+};
 
 type Io = Awaited<ReturnType<typeof io>> & { dir: string; all: AppDef[] };
 
@@ -98,16 +117,21 @@ const setup = (d: AppDef, r: () => Run, x: Io): Promise<void> => {
 };
 
 async function build(d: AppDef, r: () => Run, x: Io): Promise<void> {
-  r().step = "Downloading…";
+  const n = await needs();
+  const say = (step: string) => (r().step = step);
+  say("Downloading…");
   const commit = await x.fetchRepo(x.dir, d);
-  Object.assign(r(), {
-    commit,
-    remote: commit,
-    artifact: "",
-    step: "Building…",
-  });
+  Object.assign(r(), { commit, remote: commit, artifact: "" });
   r().info = await x.localInfo(x.dir, d); // the new source's version, built or not
-  r().artifact = await x.build(x.dir, d);
+  const tools = await n.forBuild(x.dir, d, say);
+  say("Building…");
+  r().artifact = await x.build(x.dir, d, tools);
+  // built: what it calls at run time. A failure leaves the app installed, with a Fix button.
+  try {
+    await n.provide(d, say);
+  } finally {
+    r().lacks = await n.lacking(d);
+  }
 }
 
 /** The defaults v2 shipped, frozen: every later one is new to a v2 store. */
@@ -127,7 +151,7 @@ const V2_DEFAULTS = [
   "fjssm",
 ];
 
-/** Stored v1/v2 → v4. `s` arrives merged with the defaults, so `offered` is set here, not `??`-ed. */
+/** Stored v1–v4 → v5. `s` arrives merged with the defaults, so `offered` is set here, not `??`-ed. */
 export const migrate = (s: State, from: number): State => ({
   ...s,
   registry: (s.registry as V1[]).map(upgrade),
@@ -137,11 +161,11 @@ export const migrate = (s: State, from: number): State => ({
 });
 
 const wipe = (r: Run) =>
-  Object.assign(r, { commit: "", artifact: "", info: blankInfo() });
+  Object.assign(r, { commit: "", artifact: "", lacks: [], info: blankInfo() });
 
 export const launcher = cell("launcher", {
-  version: 4,
-  // v2: entries gained extras + prebuild · v3: `offered` (see V2_DEFAULTS) · v4: `setup`
+  version: 5,
+  // v2: entries gained extras + prebuild · v3: `offered` (see V2_DEFAULTS) · v4: `setup` · v5: entries gained os + needs
   onMigrate: migrate,
   state: {
     registry: DEFAULT_APPS,
@@ -152,10 +176,12 @@ export const launcher = cell("launcher", {
     checkedAt: 0,
     missing: [],
     setup: { step: "", error: "" },
+    host: "",
   } as State,
   persist: { include: ["registry", "offered", "appsDir"] },
   long: [
     "install",
+    "fix",
     "reinstall",
     "updateAll",
     "uninstall",
@@ -189,6 +215,8 @@ export const launcher = cell("launcher", {
         about: d.about.trim(),
         extras: [...d.extras],
         prebuild: d.prebuild,
+        os: [...d.os],
+        needs: [...d.needs],
       });
     },
     removeApp(s, id: string) {
@@ -227,6 +255,7 @@ export const launcher = cell("launcher", {
       try {
         const defs = s.registry.map((d) => ({ ...d })), dir = s.appsDir;
         const { remoteHead, remoteInfo, missingTools } = await io();
+        const { lacking } = await needs();
         const before = s.missing.map((m) => m.tool).join();
         s.missing = await missingTools();
         if (s.missing.map((m) => m.tool).join() !== before) s.setup.error = ""; // that failure is past
@@ -239,11 +268,13 @@ export const launcher = cell("launcher", {
           const latest = rev && rev !== s.runs[d.id]?.latest.rev
             ? await remoteInfo(dir, d, rev).catch(() => null) // no info ≠ no update
             : null;
+          const lacks = s.runs[d.id]?.commit ? await lacking(d) : [];
           if (s.appsDir !== dir) return; // folder changed meanwhile: its media is elsewhere
           if (!s.registry.some((x) => x.id === d.id)) return; // removed meanwhile
           const r = (s.runs[d.id] ??= blankRun());
           if (latest) r.latest = latest;
           if (r.busy) return;
+          r.lacks = lacks;
           if (head.h) r.remote = head.h;
           const e = s.missing.some((m) => m.tool === "git") ? "" : head.e; // the banner says it once
           if (!r.error || r.error.startsWith("update check:")) r.error = e; // keep install errors
@@ -255,10 +286,24 @@ export const launcher = cell("launcher", {
     },
     /** Install or update: clone/fetch → am fix → deno task build --targets=electron. */
     async install(s, id: string) {
+      mustRun(s, id);
       s.missing = await (await io()).missingTools();
       // aio-ok: just refreshed above — this is the new value, not a stale read
       if (!s.missing.length) s.setup.error = ""; // installed by hand since the last check
       await job(s, id, "Downloading…", setup);
+    },
+    /** Install what an installed app still misses (its card's Fix button). */
+    async fix(s, id: string) {
+      mustRun(s, id);
+      await job(s, id, "Fixing…", (d, r) =>
+        inTurn(async () => {
+          const n = await needs();
+          try {
+            await n.provide(d, (step) => (r().step = step));
+          } finally {
+            r().lacks = await n.lacking(d);
+          }
+        }));
     },
     /** Install the tools `missing` names: git (+ curl on Linux), then aio's installer (deno + am). */
     async installTools(s) {
@@ -280,8 +325,9 @@ export const launcher = cell("launcher", {
     },
     /** Update every app that has one: all queue at once, `inTurn` builds one at a time. */
     async updateAll(s) {
-      const ids = s.registry.filter((d) => actionOf(s.runs[d.id]) === "update")
-        .map((d) => d.id);
+      const ids = s.registry.filter((d) =>
+        runsOn(d, s.host) && actionOf(s.runs[d.id]) === "update"
+      ).map((d) => d.id);
       await Promise.all(ids.map((id) => job(s, id, "Downloading…", setup)));
     },
     /** The launcher's own update: mirror the newest GitHub release, let aio's updater judge it. */
@@ -309,6 +355,7 @@ export const launcher = cell("launcher", {
     },
     /** Delete the app's files, then install it fresh. */
     async reinstall(s, id: string) {
+      mustRun(s, id);
       await job(s, id, "Removing…", async (d, r, x) => {
         await x.remove(x.dir, d, x.all);
         wipe(r());
@@ -334,6 +381,7 @@ export const launcher = cell("launcher", {
         dir = s.appsDir,
         d = s.registry.find((x) => x.id === id);
       if (!path || !d) throw new Error(`${id} is not built`);
+      mustRun(s, id);
       await (await io()).open(dir, { ...d }, path);
     },
   },

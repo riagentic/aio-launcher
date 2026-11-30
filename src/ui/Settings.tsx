@@ -2,8 +2,9 @@
 import type { JSX } from "aio";
 import { Link, useLocal } from "aio/air";
 import { Field, Input, toast } from "aio/ui";
-import { type AppDef, idOf } from "../apps.ts";
+import { type AppDef, idOf, type Os, OS_LABEL, OSES } from "../apps.ts";
 import { launcher } from "../cell.ts";
+import { type Need, NEEDS } from "../needs.ts";
 import { BackIcon } from "./icons.tsx";
 
 const fail = (e: Error) => toast(e.message, { variant: "error" });
@@ -19,6 +20,8 @@ const EMPTY = {
 export function Settings(): JSX.Element {
   const [dir, setDir] = useLocal<string | null>(null); // null = not edited: show the saved value
   const [form, setForm] = useLocal(EMPTY);
+  const [os, setOs] = useLocal<Os[]>([]); // none ticked = every desktop
+  const [needs, setNeeds] = useLocal<Need[]>([]);
   const set = (k: keyof typeof EMPTY) => (v: string) =>
     setForm({ ...form, [k]: v });
   const add = () => {
@@ -30,8 +33,14 @@ export function Settings(): JSX.Element {
       about: form.about.trim(),
       extras: form.extras.split(/[\s,]+/).filter(Boolean),
       prebuild: form.prebuild.trim(),
+      os: OSES.filter((o) => os.includes(o)),
+      needs: NEEDS.filter((n) => needs.includes(n)),
     };
-    launcher.addApp(d).then(() => setForm(EMPTY), fail);
+    launcher.addApp(d).then(() => {
+      setForm(EMPTY);
+      setOs([]);
+      setNeeds([]);
+    }, fail);
   };
   return (
     <div class="stack settings">
@@ -82,6 +91,10 @@ export function Settings(): JSX.Element {
                   {d.dir ? ` · ${d.dir}/` : ""}
                   {d.extras.map((e) => ` + ${e}`).join("")}
                   {d.prebuild ? ` · deno task ${d.prebuild}` : ""}
+                  {d.os.length
+                    ? ` · ${d.os.map((o) => OS_LABEL[o]).join(", ")} only`
+                    : ""}
+                  {d.needs.length ? ` · needs ${d.needs.join(", ")}` : ""}
                 </div>
               </div>
               <button
@@ -141,6 +154,44 @@ export function Settings(): JSX.Element {
               />
             </Field>
           </div>
+          <fieldset class="row os-pick">
+            <legend class="muted small">
+              Runs on (none ticked: Linux, macOS, Windows)
+            </legend>
+            {OSES.map((o) => (
+              <label key={o} class="row small">
+                <input
+                  type="checkbox"
+                  checked={os.includes(o)}
+                  onChange={() =>
+                    setOs(
+                      os.includes(o) ? os.filter((x) => x !== o) : [...os, o],
+                    )}
+                />
+                {OS_LABEL[o]}
+              </label>
+            ))}
+          </fieldset>
+          <fieldset class="row os-pick">
+            <legend class="muted small">
+              Needs (installed with the app when missing)
+            </legend>
+            {NEEDS.map((n) => (
+              <label key={n} class="row small">
+                <input
+                  type="checkbox"
+                  checked={needs.includes(n)}
+                  onChange={() =>
+                    setNeeds(
+                      needs.includes(n)
+                        ? needs.filter((x) => x !== n)
+                        : [...needs, n],
+                    )}
+                />
+                {n}
+              </label>
+            ))}
+          </fieldset>
           <div>
             <button
               type="submit"

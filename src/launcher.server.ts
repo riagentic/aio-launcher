@@ -1,16 +1,19 @@
 // Server-only I/O: git, am, deno, and launching built apps.
 import { basename, dirname, extname, join, SEPARATOR as SEP } from "@std/path";
+import { parse as parseToml } from "@std/toml";
 import {
   type AppDef,
   blankInfo,
   ICONS,
   type Info,
+  type Kind,
   type Media,
   pickArtifact,
   type Place,
   profileIdOf,
   rawOf,
   readmeOf,
+  rsVersionsOf,
   type Run,
   shotOf,
   sourcesOf,
@@ -26,30 +29,41 @@ import {
   toolsFor,
 } from "./setup.ts";
 
-const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
+export const HOME = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 // deno-lint-ignore no-control-regex
 const plain = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
 /** The last `n` lines as a terminal shows them: a progress bar's `\r` redraws keep only the final one. */
-const tail = (s: string, n = 6) =>
+export const tail = (s: string, n = 6) =>
   plain(s).trim().split("\n").map((l) =>
     l.replace(/\r$/, "").split("\r").at(-1)
   )
     .slice(-n).join("\n");
 
 export const OS = Deno.build.os;
-/** What first-run setup downloads: MinGit on Windows, its log everywhere. */
-const TOOLS_DIR = join(HOME, ".aio-launcher", "tools");
-/** Where deno, am and git live when a desktop start (Finder, a menu) gave no shell PATH. */
+/** What the launcher downloads: MinGit on Windows, the programs apps need (bin), its log. */
+export const TOOLS_DIR = join(HOME, ".aio-launcher", "tools");
+export const TOOLS_BIN = join(TOOLS_DIR, "bin");
+/** Where rustup puts cargo, and aio-rs's installer ax. */
+export const CARGO_BIN = join(
+  Deno.env.get("CARGO_HOME") ?? join(HOME, ".cargo"),
+  "bin",
+);
+/** Where the tools live when a desktop start (Finder, a menu) gave no shell PATH. */
 const TOOL_DIRS = [
   join(HOME, ".deno", "bin"),
+  CARGO_BIN,
   join(HOME, ".local", "bin"),
+  TOOLS_BIN, // last: a program the person installed wins
   ...(OS === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"] : []),
   ...(OS === "windows" ? [join(TOOLS_DIR, "git", "cmd")] : []),
 ];
 
+/** Extra environment of one command: `first` = folders put before the PATH. */
+export type Extra = { first?: string[]; vars?: Record<string, string> };
+
 /** Our own AIO_* / ELECTRON_* settings must not leak into the apps we build or run. */
-const env = (): Record<string, string> => {
+const env = (first: string[] = []): Record<string, string> => {
   const e = Object.fromEntries(
     Object.entries(Deno.env.toObject()).filter(([k]) =>
       !/^(AIO_|ELECTRON_)/.test(k)
@@ -57,23 +71,28 @@ const env = (): Record<string, string> => {
   );
   const key = Object.keys(e).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const sep = OS === "windows" ? ";" : ":";
-  const have = (e[key] ?? "").split(sep).filter(Boolean);
-  e[key] = [...have, ...TOOL_DIRS.filter((d) => !have.includes(d))].join(sep);
+  const have = (e[key] ?? "").split(sep).filter((d) => d && !first.includes(d));
+  const last = TOOL_DIRS.filter((d) => !have.includes(d) && !first.includes(d));
+  e[key] = [...first, ...have, ...last].join(sep);
   return e;
 };
 
 const DEFAULT_ROOT = join(HOME, ".aio-launcher", "apps");
 export const rootOf = (appsDir: string): string =>
   appsDir ? appsDir.replace(/^~(?=[\\/]|$)/, HOME) : DEFAULT_ROOT;
-const workOf = (root: string, d: AppDef) => join(root, d.id, d.dir);
+export const workOf = (root: string, d: AppDef) => join(root, d.id, d.dir);
 
 const AIO_INSTALL = OS === "windows"
   ? "irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex"
   : "curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh";
 
 /** `cmd` as found on the PATH the launcher gives its children, or "". */
-async function which(cmd: string): Promise<string> {
-  const e = env(), key = Object.keys(e).find((k) => k.toUpperCase() === "PATH");
+export async function which(
+  cmd: string,
+  first: string[] = [],
+): Promise<string> {
+  const e = env(first),
+    key = Object.keys(e).find((k) => k.toUpperCase() === "PATH");
   const exts = OS === "windows" ? [".exe", ".cmd", ".bat"] : [""];
   for (const dir of (key ? e[key]! : "").split(OS === "windows" ? ";" : ":")) {
     for (const x of exts) {
@@ -87,7 +106,7 @@ async function which(cmd: string): Promise<string> {
 }
 
 /** macOS ships /usr/bin/git as a stub: it works only once the Command Line Tools are in. */
-const appleTools = () =>
+export const appleTools = () =>
   run("xcode-select", ["-p"], HOME).then((r) => r.ok, () => false);
 
 async function present(tool: string): Promise<boolean> {
@@ -122,7 +141,12 @@ export async function missingTools(): Promise<{ tool: string; how: string }[]> {
   );
 }
 
-async function run(cmd: string, args: string[], cwd: string) {
+export async function run(
+  cmd: string,
+  args: string[],
+  cwd: string,
+  extra: Extra = {},
+) {
   // Windows runs am through its .cmd shim — cmd.exe only ever sees our fixed words
   const [exe, argv] = OS === "windows" && cmd === "am"
     ? ["cmd", ["/d", "/c", "am", ...args]]
@@ -136,13 +160,14 @@ async function run(cmd: string, args: string[], cwd: string) {
       clearEnv: true,
       // no prompt may wait on a person: a git login window would hang the update check
       env: {
-        ...env(),
+        ...env(extra.first),
         GIT_TERMINAL_PROMPT: "0",
         GCM_INTERACTIVE: "never",
         NO_COLOR: "1",
         // a stalled HTTP clone/fetch/ls-remote gives up instead of holding a check forever
         GIT_HTTP_LOW_SPEED_LIMIT: "1000",
         GIT_HTTP_LOW_SPEED_TIME: "30",
+        ...extra.vars,
       },
     }).output(); // a missing program throws here, synchronously
   } catch (e) {
@@ -162,14 +187,15 @@ async function run(cmd: string, args: string[], cwd: string) {
 }
 
 /** run + append to the app's log + throw with the output tail on failure. */
-async function sh(
+export async function sh(
   cmd: string,
   args: string[],
   cwd: string,
   log: string,
   what = `${cmd} ${args[0]}`,
+  extra: Extra = {},
 ): Promise<string> {
-  const r = await run(cmd, args, cwd);
+  const r = await run(cmd, args, cwd, extra);
   await Deno.writeTextFile(log, `$ ${cmd} ${args.join(" ")}\n${r.all}\n`, {
     append: true,
   });
@@ -189,7 +215,7 @@ const NO_ACCESS =
 const NO_ACCESS_MSG =
   "no access — the repo is private (needs a git login) or gone";
 
-const exists = (p: string) => Deno.stat(p).then(() => true, () => false);
+export const exists = (p: string) => Deno.stat(p).then(() => true, () => false);
 const logOf = async (root: string, d: AppDef) => {
   await Deno.mkdir(root, { recursive: true });
   return join(root, `${d.id}.log`);
@@ -253,11 +279,50 @@ export async function fetchRepo(appsDir: string, d: AppDef): Promise<string> {
   return heads.join(" ");
 }
 
-/** am fix links dep/aio (+ installs Electron for an offline app); then build the electron target. Returns the binary. */
-export async function build(appsDir: string, d: AppDef): Promise<string> {
+export const kindOf = async (work: string): Promise<Kind> =>
+  await exists(join(work, "aio.toml")) ? "aio-rs" : "aio";
+
+export const toml = (t: string | null) => {
+  try {
+    return t ? parseToml(t) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** aio: am fix links dep/aio (+ installs Electron for an offline app), then builds the electron target.
+ *  aio-rs: ax builds the desktop app. `tools` = the environment its compilers need. Returns the binary. */
+export async function build(
+  appsDir: string,
+  d: AppDef,
+  tools: Extra = {},
+): Promise<string> {
   const root = rootOf(appsDir),
     work = workOf(root, d),
     log = await logOf(root, d);
+  if (await kindOf(work) === "aio-rs") {
+    if (d.prebuild) {
+      throw new Error("a build step is a deno task: aio-rs apps have none");
+    }
+    // a launcher-owned build folder: ax's shared one refuses a second checkout of the same app
+    await sh(
+      "ax",
+      ["build", ...(OS === "linux" ? ["--appimage"] : [])],
+      work,
+      log,
+      "ax build",
+      {
+        ...tools,
+        vars: {
+          ...tools.vars,
+          AIORT_TARGET_DIR: join(root, ".target"),
+          AIORT_OUTPUT: "text",
+        },
+      },
+    );
+    return await artifactOf(work) ??
+      fail("build finished but its manifest names no desktop artifact");
+  }
   // an online app starts from the shared Electron store: the build needs no Electron of its own
   const cfg = await Deno.readTextFile(join(work, "deno.json")).then(
     JSON.parse,
@@ -272,29 +337,43 @@ export async function build(appsDir: string, d: AppDef): Promise<string> {
       await Deno.remove(join(dist, e.name), { recursive: true });
     }
   }
-  if (d.prebuild) await sh("deno", ["task", d.prebuild], work, log);
+  if (d.prebuild) {
+    const what = `deno task ${d.prebuild}`;
+    await sh("deno", ["task", d.prebuild], work, log, what, tools);
+  }
   // not `compile`: its default target is per-app (mushradar: browser)
   await sh("deno", ["task", "build", "--targets=electron"], work, log);
-  const bin = await artifactOf(work);
-  if (!bin) {
-    throw new Error(
-      "build finished but dist/manifest.json names no electron artifact",
-    );
-  }
-  return bin;
+  return await artifactOf(work) ??
+    fail("build finished but dist/manifest.json names no electron artifact");
 }
+
+const fail = (why: string): never => {
+  throw new Error(why);
+};
 
 type Manifest = {
   targets?: { target: string; ok: boolean; artifacts?: { file: string }[] }[];
 };
 
+/** The built app from dist/'s manifest: aio's manifest.json (electron targets) or ax's <id>.manifest.json. */
 async function artifactOf(work: string): Promise<string | undefined> {
-  const m: Manifest = await Deno.readTextFile(
-    join(work, "dist", "manifest.json"),
-  ).then(JSON.parse, () => ({}));
+  const names = await Array.fromAsync(Deno.readDir(join(work, "dist"))).then(
+    (es) => es.map((e) => e.name),
+    (): string[] => [],
+  );
+  const name = names.includes("manifest.json")
+    ? "manifest.json"
+    : names.find((n) => n.endsWith(".manifest.json"));
+  const m: Manifest = name
+    ? await Deno.readTextFile(join(work, "dist", name)).then(
+      JSON.parse,
+      () => ({}),
+    )
+    : {};
   const file = pickArtifact(
-    (m.targets ?? []).filter((t) => t.ok && t.target.startsWith("electron"))
-      .flatMap((t) => t.artifacts ?? []).map((a) => a.file),
+    (m.targets ?? []).filter((t) =>
+      t.ok && /^(electron|desktop|appimage)/.test(t.target)
+    ).flatMap((t) => t.artifacts ?? []).map((a) => a.file),
     OS,
   );
   return file && await exists(join(work, "dist", file))
@@ -370,6 +449,7 @@ export async function open(
     env: {
       ...env(),
       AIO_MOVE_TO_APPLICATIONS: "never", // the launcher owns where the app lives
+      AIORT_MOVE_TO_APPLICATIONS: "never", // aio-rs's name for it
       ...(OS === "linux" ? { TMPDIR: await privateTmp(root, d.id) } : {}),
       ...(await noFuse() ? { APPIMAGE_EXTRACT_AND_RUN: "1" } : {}),
     },
@@ -478,12 +558,29 @@ export async function reveal(
 }
 
 async function profileOf(work: string): Promise<string> {
+  const rs = toml(
+    await Deno.readTextFile(join(work, "aio.toml")).catch(() => null),
+  );
+  if (rs) {
+    const id = (rs.app as { id?: unknown } | undefined)?.id;
+    return typeof id === "string" && /^[\w.-]+$/.test(id)
+      ? join(rsHome(), "aio-rt", "apps", id)
+      : "";
+  }
   const cfg = await Deno.readTextFile(join(work, "deno.json")).then(
     JSON.parse,
     () => null,
   );
   return cfg ? join(HOME, `.${profileIdOf(cfg, basename(work))}`) : "";
 }
+
+/** The data home aio-rs apps live under, per OS (aio-rs docs/persistence/files.md). */
+const rsHome = () =>
+  OS === "windows"
+    ? Deno.env.get("LOCALAPPDATA") ?? join(HOME, "AppData", "Local")
+    : OS === "darwin"
+    ? join(HOME, "Library", "Application Support")
+    : Deno.env.get("XDG_DATA_HOME") || join(HOME, ".local", "share");
 
 /** Delete an app's clone, log and unpacked macOS copy, and its extra repos that no other app in `all` uses. Profile stays. */
 export async function remove(
@@ -540,17 +637,24 @@ export async function localInfo(appsDir: string, d: AppDef): Promise<Info> {
     () => undefined,
   );
   const shot = shotOf(await text("README.md") ?? "");
+  const kind = await kindOf(work);
   return {
     rev: await git(["rev-parse", "HEAD"]),
+    kind,
     date: await git(["log", "-1", "--format=%cI"]),
-    ...versionsOf(
-      json(await text("deno.json")),
-      d.dir
-        ? json(
-          await Deno.readTextFile(join(repo, "deno.json")).catch(() => null),
-        )
-        : null,
-    ),
+    ...(kind === "aio-rs"
+      ? rsVersionsOf(
+        toml(await text("aio.toml")),
+        toml(await text("Cargo.toml")),
+      )
+      : versionsOf(
+        json(await text("deno.json")),
+        d.dir
+          ? json(
+            await Deno.readTextFile(join(repo, "deno.json")).catch(() => null),
+          )
+          : null,
+      )),
     icon: await firstOf(ICONS, has) ??
       (gen ? `.aio/build/AppDir/${gen}` : ""),
     shot: await firstOf([shot, "docs/screenshot.png"].filter(Boolean), has) ??
@@ -602,7 +706,10 @@ export async function remoteInfo(
     return b && new TextDecoder().decode(b);
   };
   const cfg = await text(`${base}deno.json`);
-  if (cfg === null) throw new Error(`no deno.json in ${d.repo}`);
+  const rs = cfg === null ? await text(`${base}aio.toml`) : null;
+  if (cfg === null && rs === null) {
+    throw new Error(`no deno.json or aio.toml in ${d.repo}`);
+  }
   await Deno.mkdir(join(root, ".media", d.id), { recursive: true });
   const keep = async (path: string) => {
     const b = await get(base + path);
@@ -612,13 +719,16 @@ export async function remoteInfo(
   const shot = shotOf(await text(`${base}README.md`) ?? "");
   return {
     rev,
+    kind: rs === null ? "aio" : "aio-rs",
     date: "",
-    ...versionsOf(
-      json(cfg),
-      d.dir
-        ? json(await text(`${rawOf({ ...d, dir: "" }, rev)}deno.json`))
-        : null,
-    ),
+    ...(rs === null
+      ? versionsOf(
+        json(cfg),
+        d.dir
+          ? json(await text(`${rawOf({ ...d, dir: "" }, rev)}deno.json`))
+          : null,
+      )
+      : rsVersionsOf(toml(rs), toml(await text(`${base}Cargo.toml`)))),
     icon: await firstOf(ICONS, keep) ?? "",
     shot: await firstOf([shot, "docs/screenshot.png"].filter(Boolean), keep) ??
       "",
@@ -681,7 +791,6 @@ const LATEST = Deno.env.get("AIO_LAUNCHER_RELEASES") ?? // a test release host
   "https://github.com/riagentic/aio-launcher/releases/latest/download/";
 /** Run from source (deno is the process): nothing to swap — that is `git pull`. */
 export const FROM_SOURCE = /^deno(\.exe)?$/i.test(basename(Deno.execPath()));
-
 /** Copy the newest release's manifests for this machine; `withBuild` also the file they name. */
 export async function mirrorRelease(withBuild: boolean): Promise<void> {
   const dir = join(RELEASE_DIR, "prod"), plat = `${OS}-${Deno.build.arch}`;
@@ -740,13 +849,15 @@ const MINGIT: Record<string, [file: string, sha256: string]> = {
   ],
 };
 
-const download = async (url: string): Promise<Uint8Array<ArrayBuffer>> => {
+export const download = async (
+  url: string,
+): Promise<Uint8Array<ArrayBuffer>> => {
   const res = await fetch(url, { signal: AbortSignal.timeout(10 * 60_000) });
   if (!res.ok) throw new Error(`download failed (${res.status}): ${url}`);
   return new Uint8Array(await res.arrayBuffer());
 };
 
-const sha256 = async (b: Uint8Array<ArrayBuffer>) =>
+export const sha256 = async (b: Uint8Array<ArrayBuffer>) =>
   Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", b)),
     (x) => x.toString(16).padStart(2, "0"),
@@ -783,7 +894,7 @@ async function minGit(log: string): Promise<void> {
 }
 
 /** Apple's installer window brings git; wait for it (up to 30 min) instead of guessing. */
-async function appleGit(): Promise<void> {
+export async function appleGit(): Promise<void> {
   const r = await run("xcode-select", ["--install"], HOME); // opens the window, returns at once
   if (!r.ok) {
     throw new Error(`Apple's installer did not open:\n${tail(r.all, 3)}`);
@@ -797,16 +908,21 @@ async function appleGit(): Promise<void> {
   );
 }
 
-/** git + curl (+ unzip) as root, via the desktop's own password window. */
-async function linuxPackages(log: string): Promise<void> {
+/** `what` (a table of setup.ts) as root, via the desktop's own password window. */
+export async function linuxPackages(
+  log: string,
+  table = PACKAGE_MANAGERS,
+  what = "git and curl",
+  next = "“Check for updates”",
+): Promise<void> {
   const pm = await packageManager();
   if (!pm) {
     throw new Error(
-      "install git and curl with your package manager, then press “Check for updates”",
+      `install ${what} with your package manager, then press ${next}`,
     );
   }
-  const cmds = PACKAGE_MANAGERS[pm]!;
-  const byHand = `Or run this in a terminal, then press “Check for updates”:\n${
+  const cmds = table[pm]!;
+  const byHand = `Or run this in a terminal, then press ${next}:\n${
     sudoLine(cmds)
   }`;
   if (!(await which("pkexec"))) throw new Error(byHand);
@@ -816,7 +932,7 @@ async function linuxPackages(log: string): Promise<void> {
   });
   if (!r.ok) {
     throw new Error(
-      `installing git and curl failed:\n${tail(r.all, 3)}\n${byHand}`,
+      `installing ${what} failed:\n${tail(r.all, 3)}\n${byHand}`,
     );
   }
 }
