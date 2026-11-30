@@ -52,6 +52,8 @@ await aio.run({
     launcher.check().catch(warn("update check")); // network — must not hold up boot
     launcher.selfCheck().catch(warn("launcher release"));
   },
+  // stopping for a dev restart: the one a source update asked for is done by it
+  onStop: async () => (await io()).cancelRestart(),
   // an update check fans out to 17 repos: its sync prefix clones the state once
   perfBudget: {
     methods: {

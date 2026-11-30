@@ -1,4 +1,4 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { testCell } from "aio/testing";
 import { type AppDef, blankRun, DEFAULT_APPS } from "../src/apps.ts";
 import { launcher, migrate, type State } from "../src/cell.ts";
@@ -115,10 +115,14 @@ testCell(
   },
 );
 
-testCell(launcher, "a source run refuses self-update", async (t) => {
-  await t.send.selfCheck(); // from source there is no release to mirror
-  await t.expect.rejects(() => t.send.selfUpdate(), /running from source/);
-});
+testCell(
+  launcher,
+  "the launcher does not restart under a running install",
+  async (t) => {
+    t.init({ runs: { amui: { ...blankRun(), busy: true } } });
+    await t.expect.rejects(() => t.send.selfUpdate(), /running installs/);
+  },
+);
 
 const git = (cwd: string, ...args: string[]) =>
   new Deno.Command("git", { args, cwd }).output();
@@ -219,6 +223,7 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
     checkedAt: 0,
     missing: [],
     setup: { step: "", error: "" },
+    behind: 0,
     host: "",
   };
   const ids = (from: number) => migrate(s, from).offered;
@@ -227,6 +232,46 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
     assertEquals(ids(2).includes(id), false); // added after v2
   }
   assertEquals(ids(3), ["x"]);
+});
+
+Deno.test("source update: fast-forwards only a clean checkout that is behind", async () => {
+  const dir = await Deno.makeTempDir();
+  const x = await import("../src/launcher.server.ts");
+  const up = `${dir}/up`, mine = `${dir}/mine`;
+  await Deno.mkdir(up);
+  await git(up, "init", "-q");
+  await Deno.writeTextFile(`${up}/a.txt`, "1");
+  await git(up, "add", ".");
+  await commit(up);
+  assertEquals(await x.sourceBehind(up), 0); // no upstream
+  await git(dir, "clone", "-q", up, mine);
+  assertEquals(await x.sourceBehind(mine), 0);
+  await commit(up);
+  assertEquals(await x.sourceBehind(mine), 1);
+  await Deno.writeTextFile(`${mine}/a.txt`, "my edit");
+  await assertRejects(() => x.sourcePull(mine), Error, "changes of its own");
+  await git(mine, "checkout", "-q", "--", ".");
+  const head = async () =>
+    new TextDecoder().decode((await git(mine, "rev-parse", "HEAD")).stdout)
+      .trim();
+  const old = await head();
+  await x.sourcePull(mine); // a commit that changes no setup: just taken
+  assertEquals(await head() !== old, true);
+  assertEquals(await x.sourceBehind(mine), 0);
+  const taken = await head();
+  await Deno.writeTextFile(`${up}/deno.json`, "not json");
+  await git(up, "add", ".");
+  await commit(up);
+  await assertRejects(() => x.sourcePull(mine)); // its setup fails in the trial checkout …
+  assertEquals(await head(), taken); // … so the running one never moved
+  assertEquals(
+    new TextDecoder().decode((await git(mine, "worktree", "list")).stdout)
+      .trim().split("\n").length,
+    1,
+  );
+  await commit(mine); // diverged: nothing a fast-forward can take
+  assertEquals(await x.sourceBehind(mine), 0);
+  await Deno.remove(dir, { recursive: true });
 });
 
 Deno.test("keepBuild: a failed update puts the build and its source back", async () => {

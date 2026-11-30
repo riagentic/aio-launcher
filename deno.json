@@ -1,7 +1,7 @@
 {
   "aioVersion": "v1.0.25-beta",
   "title": "aio-launcher",
-  "version": "0.2",
+  "version": "0.3",
   "client": "electron",
   "build": {
     "targets": [

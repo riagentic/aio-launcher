@@ -1,5 +1,12 @@
 // Server-only I/O: git, am, deno, and launching built apps.
-import { basename, dirname, extname, join, SEPARATOR as SEP } from "@std/path";
+import {
+  basename,
+  dirname,
+  extname,
+  fromFileUrl,
+  join,
+  SEPARATOR as SEP,
+} from "@std/path";
 import { parse as parseToml } from "@std/toml";
 import {
   type AppDef,
@@ -448,6 +455,13 @@ const noFuse = async () =>
   !(await exists("/dev/fuse") &&
     !!(await which("fusermount3") || await which("fusermount")));
 
+/** aio runs the new AppImage to verify it, then restarts into it: without FUSE it must unpack. */
+export async function beforeRelaunch(): Promise<void> {
+  if (!await noFuse()) return;
+  Deno.env.set("APPIMAGE_EXTRACT_AND_RUN", "1");
+  Deno.env.delete("AIO_PARENT_PID"); // the old runtime's: the new launcher would end with it
+}
+
 /** A per-app 0700 temp dir: an AppImage unpacks into $TMPDIR before the app starts,
  *  and the shared /tmp is world-writable (aio warns about exactly this). */
 async function privateTmp(root: string, id: string): Promise<string> {
@@ -831,6 +845,68 @@ const LATEST = Deno.env.get("AIO_LAUNCHER_RELEASES") ?? // a test release host
   "https://github.com/riagentic/aio-launcher/releases/latest/download/";
 /** Run from source (deno is the process): nothing to swap — that is `git pull`. */
 export const FROM_SOURCE = /^deno(\.exe)?$/i.test(basename(Deno.execPath()));
+/** The checkout a source run runs from. */
+export const PROJECT = FROM_SOURCE
+  ? fromFileUrl(new URL("..", import.meta.url))
+  : "";
+
+/** Commits the checkout is behind its upstream, when a fast-forward can take them (else 0). */
+export async function sourceBehind(dir: string): Promise<number> {
+  const git = (...args: string[]) => run("git", args, dir);
+  if (!(await git("rev-parse", "--verify", "-q", "@{u}")).ok) return 0; // no repo, no upstream
+  const f = await git("fetch", "-q");
+  if (!f.ok) throw new Error(`launcher update check: ${tail(f.all, 2)}`);
+  const r = await git("rev-list", "--left-right", "--count", "HEAD...@{u}");
+  const [ahead, behind] = r.out.split(/\s+/).map(Number);
+  return r.ok && !ahead ? behind ?? 0 : 0;
+}
+
+/** Fast-forward the checkout. A changed setup (deno.json) is tried in a throwaway checkout
+ *  first: the running one only moves to a commit that sets up — and at once, since a dev
+ *  run restarts the moment its files change. */
+export async function sourcePull(dir: string): Promise<void> {
+  await Deno.mkdir(TOOLS_DIR, { recursive: true });
+  const log = join(TOOLS_DIR, "setup.log");
+  const git = (...args: string[]) => sh("git", args, dir, log);
+  // am fix may re-resolve the lock: that edit is not the person's
+  await git("checkout", "-q", "--", "deno.lock").catch(() => {});
+  if (await git("status", "--porcelain", "--untracked-files=no")) {
+    throw new Error(
+      `${dir} has changes of its own — commit or stash them, then update`,
+    );
+  }
+  if (!await sourceBehind(dir)) return;
+  const setup = await git(
+    "diff",
+    "--name-only",
+    "HEAD",
+    "@{u}",
+    "--",
+    "deno.json",
+  );
+  if (setup) {
+    const tmp = await Deno.makeTempDir({ prefix: "aio-launcher-" });
+    const trial = join(tmp, "src");
+    try {
+      await git("worktree", "add", "-q", "--detach", trial, "@{u}");
+      await sh("am", ["fix"], trial, log);
+    } finally {
+      await git("worktree", "remove", "--force", trial).catch(() => {});
+      await Deno.remove(tmp, { recursive: true }).catch(() => {});
+    }
+  }
+  await git("merge", "-q", "--ff-only", "@{u}");
+  if (setup) await sh("am", ["fix"], dir, log); // everything is cached by now
+}
+
+let soon: ReturnType<typeof setTimeout> | undefined;
+/** Restart in a moment, unless the dev watcher does it first: its stop cancels this (app.ts). */
+export const restartSoon = (go: () => void): void => {
+  clearTimeout(soon);
+  soon = setTimeout(go, 6_000);
+};
+export const cancelRestart = (): void => clearTimeout(soon);
+
 /** Copy the newest release's manifests for this machine; `withBuild` also the file they name. */
 export async function mirrorRelease(withBuild: boolean): Promise<void> {
   const dir = join(RELEASE_DIR, "prod"), plat = `${OS}-${Deno.build.arch}`;

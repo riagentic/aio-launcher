@@ -1,5 +1,5 @@
 // Launcher cell — the app list (settings, persisted) + per-app status (rebuilt from disk at boot).
-import { cell } from "aio";
+import { aio, cell } from "aio";
 import { updates } from "aio/updates";
 import {
   actionOf,
@@ -24,6 +24,7 @@ export type State = {
   checkedAt: number; // last finished update check (ms, 0 = never)
   missing: { tool: string; how: string }[]; // not on PATH — installs cannot run
   setup: { step: string; error: string }; // first-run setup of the missing tools
+  behind: number; // commits a source run can fast-forward to (a release build: `updates`)
   host: string; // the server's OS (Deno.build.os); "" until the first scan
 };
 
@@ -189,6 +190,7 @@ export const launcher = cell("launcher", {
     checkedAt: 0,
     missing: [],
     setup: { step: "", error: "" },
+    behind: 0,
     host: "",
   } as State,
   persist: { include: ["registry", "offered", "appsDir"] },
@@ -343,28 +345,43 @@ export const launcher = cell("launcher", {
       ).map((d) => d.id);
       await Promise.all(ids.map((id) => job(s, id, "Downloading…", setup)));
     },
-    /** The launcher's own update: mirror the newest GitHub release, let aio's updater judge it. */
-    async selfCheck() {
-      const run = inRelease(async () => {
+    /** Is there a newer launcher? A release build mirrors the newest GitHub release and lets
+     *  aio's updater judge it; a source run counts the commits its upstream is ahead. */
+    async selfCheck(s) {
+      await inRelease(async () => {
         const x = await io();
-        if (x.FROM_SOURCE) return;
+        if (x.FROM_SOURCE) {
+          s.behind = await x.sourceBehind(x.PROJECT);
+          return;
+        }
         await x.mirrorRelease(false);
         await updates.check();
       });
-      await run;
     },
-    /** Download that release and hand it to aio's updater: verify, swap, restart. */
-    async selfUpdate() {
-      const run = inRelease(async () => {
+    /** Take it and restart: aio's updater verifies and swaps the build; a source run fast-forwards. */
+    async selfUpdate(s) {
+      const busy = () => {
+        if (Object.values(s.runs).some((r) => r.busy)) {
+          throw new Error(
+            "wait for running installs, then update the launcher",
+          );
+        }
+      };
+      busy();
+      await inRelease(async () => {
         const x = await io();
         if (x.FROM_SOURCE) {
-          throw new Error("running from source — update with git pull");
+          await x.sourcePull(x.PROJECT);
+          s.behind = 0;
+          x.restartSoon(() => aio.restart().catch(() => {}));
+          return;
         }
         await x.mirrorRelease(true);
+        busy(); // the download took a while
         await updates.check();
+        await x.beforeRelaunch();
         await updates.apply();
       });
-      await run;
     },
     /** Delete the app's files, then install it fresh. */
     async reinstall(s, id: string) {

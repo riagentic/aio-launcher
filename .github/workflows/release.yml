@@ -1,21 +1,31 @@
-# Release: build every platform on one Linux runner, attach it to the GitHub release.
+# Release: build every platform, attach it to the GitHub release.
 #
-# Assets: AppImage · win exe + zip · mac zips, plus each platform's
-# <os>-<arch>.json manifest — a release build of the launcher reads those from
-# releases/latest/download/ and offers "Update launcher to vX".
-# No signing key, no external host: unsigned on purpose (src/app.ts).
+# Linux + Windows on a Linux runner (AppImage · win exe + zip), both macOS
+# architectures on a Mac (dmg + the sealed .app.tar.gz aio's updater needs: only
+# a Mac can make one), plus each platform's <os>-<arch>.json manifest — a release
+# build of the launcher reads those from releases/latest/download/ and offers
+# "Update launcher to vX". No signing key, no external host: unsigned on purpose
+# (src/app.ts).
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: # a build to try: no release
 
 permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platforms: linux,windows
+          - os: macos-15
+            platforms: macos,macos-arm64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,13 +51,32 @@ jobs:
           git diff --stat
           git checkout -- deno.lock
 
-      - name: Build every platform with its manifest
+      - name: Build with manifests
         run: |
           set -euo pipefail
+          build() { deno task build --targets=electron --platforms=${{ matrix.platforms }}; }
+          build || build # hdiutil fails now and then
           git status --porcelain # a dirty tree is refused below; show why
-          am publish --channel=prod --dir=out
+          am publish --channel=prod --dir=out --no-build
           ls -l out/prod
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: out/prod/*
+          if-no-files-found: error
+
+  release: # only when every platform built: a half release would strand the others
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: prod
+          merge-multiple: true
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/prod/*
+          files: prod/*
+          fail_on_unmatched_files: true

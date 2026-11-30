@@ -7,7 +7,7 @@ add any git repo.
 
 **Download:**
 [latest release](https://github.com/riagentic/aio-launcher/releases/latest) —
-Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
+Linux AppImage, Windows exe/zip, macOS dmg (arm64, x64).
 
 ![AIO APPS LAUNCHER: app cards with icons, screenshots and versions](docs/screenshot.png)
 
@@ -28,8 +28,10 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 - 🔧 **Fix**: an app that misses a tool it calls (yt-dlp, ffmpeg, mtr, Claude
   Code) gets it with one click; a fresh install gets it by itself
 - 🛟 An update that does not build keeps the version you had
-- ⬆️ Updates itself: a release build shows **Update launcher to vX** when a
-  newer GitHub release is out (run from source: `git pull`)
+- ⬆️ Updates and restarts itself: a release build shows **Update launcher to
+  vX** when a newer GitHub release is out, a source checkout **Update launcher
+  (n)** when its upstream has new commits (fast-forward only, never over your
+  edits)
 
 ## Apps
 
@@ -91,7 +93,9 @@ Downloads come only from GitHub and the official installers; the log is
 Electron downloads once per machine (~100 MB, the launcher's first start); every
 app shares it.
 
-🍎 The macOS build is unsigned: right-click → **Open** the first time.
+🍎 The macOS build is unsigned: right-click → **Open** the first time. Move it
+to Applications: opened from Downloads, macOS runs a read-only copy that cannot
+update itself.
 
 > ⚠️ Installing an app runs its repo's own build code. Add only repos you trust.
 
@@ -108,8 +112,10 @@ Apps go to `~/.aio-launcher/apps` (change it in Settings).
 ## Release
 
 Push a tag `v<major.minor.commit-count>`: `.github/workflows/release.yml` builds
-every platform on Linux and attaches the builds and their `<os>-<arch>.json`
-manifests to the GitHub release — what a release build's updater reads.
+Linux and Windows on Linux and both macOS architectures on a Mac (only a Mac can
+make the `.app.tar.gz` a Mac updates from), then attaches the builds and their
+`<os>-<arch>.json` manifests to the GitHub release — what a release build's
+updater reads.
 
 ## How an app is installed
 
@@ -136,7 +142,7 @@ or `aio.toml` (`[app] version`) + `Cargo.toml` (aio-rs's pin), its icon
 deno task check && deno task lint && deno task test
 ```
 
-**Tests:** 42 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
+**Tests:** 43 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
 workflow builds and publishes releases; it does not run the tests.
 
 ## License
