@@ -27,6 +27,7 @@ Linux AppImage, Windows exe/zip, macOS zip (arm64, x64).
 - 🛎️ Tray icon — closing the window keeps it running
 - 🔧 **Fix**: an app that misses a tool it calls (yt-dlp, ffmpeg, mtr, Claude
   Code) gets it with one click; a fresh install gets it by itself
+- 🛟 An update that does not build keeps the version you had
 - ⬆️ Updates itself: a release build shows **Update launcher to vX** when a
   newer GitHub release is out (run from source: `git pull`)
 
@@ -135,7 +136,7 @@ or `aio.toml` (`[app] version`) + `Cargo.toml` (aio-rs's pin), its icon
 deno task check && deno task lint && deno task test
 ```
 
-**Tests:** 41 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
+**Tests:** 42 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
 workflow builds and publishes releases; it does not run the tests.
 
 ## License

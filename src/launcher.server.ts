@@ -204,6 +204,7 @@ export async function sh(
       cmd === "git" && NO_ACCESS.test(r.all)
         ? NO_ACCESS_MSG
         : `${what} failed:\n${tail(r.all)}`,
+      { cause: r.all },
     );
   }
   return r.out;
@@ -342,14 +343,48 @@ export async function build(
     await sh("deno", ["task", d.prebuild], work, log, what, tools);
   }
   // not `compile`: its default target is per-app (mushradar: browser)
-  await sh("deno", ["task", "build", "--targets=electron"], work, log);
+  const make = () =>
+    sh("deno", ["task", "build", "--targets=electron"], work, log);
+  // Apple's disk-image tool fails now and then ("No space left" with plenty): once more settles it
+  await make().catch((e) =>
+    OS === "darwin" && /hdiutil: /.test(String(e.cause)) ? make() : fail(msg(e))
+  );
   return await artifactOf(work) ??
     fail("build finished but dist/manifest.json names no electron artifact");
 }
 
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const fail = (why: string): never => {
   throw new Error(why);
 };
+
+/** Set the working build aside while a new one is made: `undo` puts it and its source
+ *  back (an update that does not build must not cost the app that works), `drop` deletes it. */
+export async function keepBuild(appsDir: string, d: AppDef, commit: string) {
+  const root = rootOf(appsDir),
+    dist = join(workOf(root, d), "dist"),
+    kept = join(root, ".prev", d.id);
+  const drop = () => Deno.remove(kept, { recursive: true }).catch(() => {});
+  await drop();
+  await Deno.mkdir(dirname(kept), { recursive: true });
+  // Windows refuses to move a folder something runs from: then there is nothing to put back
+  const ok = await Deno.rename(dist, kept).then(() => true, () => false);
+  const undo = async (): Promise<boolean> => {
+    if (!ok) return false;
+    const heads = commit.split(" ");
+    for (const [i, src] of sourcesOf(d).entries()) {
+      const r = await run(
+        "git",
+        ["reset", "--hard", heads[i] ?? ""],
+        join(root, src.dir),
+      ).catch(() => ({ ok: false }));
+      if (!r.ok) return false;
+    }
+    await Deno.remove(dist, { recursive: true }).catch(() => {});
+    return Deno.rename(kept, dist).then(() => true, () => false);
+  };
+  return { undo, drop };
+}
 
 type Manifest = {
   targets?: { target: string; ok: boolean; artifacts?: { file: string }[] }[];
@@ -601,10 +636,15 @@ export async function remove(
       join(".open", d.id),
       join(".tmp", d.id),
       join(".media", d.id),
+      join(".prev", d.id),
     ]
   ) {
     await Deno.remove(join(root, p), { recursive: true }).catch((e) => {
-      if (!(e instanceof Deno.errors.NotFound)) throw e;
+      if (e instanceof Deno.errors.NotFound) return;
+      // Windows: a running app keeps its folder
+      throw /os error (5|32)\b/.test(String(e))
+        ? new Error(`${d.name} is running — close it, then try again`)
+        : e;
     });
   }
 }

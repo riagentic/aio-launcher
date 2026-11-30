@@ -229,6 +229,33 @@ Deno.test("migrate: a v2 store gets every default but ayd as offered", () => {
   assertEquals(ids(3), ["x"]);
 });
 
+Deno.test("keepBuild: a failed update puts the build and its source back", async () => {
+  const dir = await Deno.makeTempDir();
+  const x = await import("../src/launcher.server.ts");
+  const d: AppDef = { ...app, repo: `${dir}/r` };
+  const work = `${dir}/apps/demo`;
+  await Deno.mkdir(`${work}/dist`, { recursive: true });
+  await git(work, "init", "-q");
+  await Deno.writeTextFile(`${work}/v`, "1");
+  await git(work, "add", "v");
+  await commit(work);
+  const had = new TextDecoder().decode(
+    (await git(work, "rev-parse", "HEAD")).stdout,
+  ).trim();
+  await Deno.writeTextFile(`${work}/dist/app`, "old");
+  const kept = await x.keepBuild(`${dir}/apps`, d, had);
+  await Deno.writeTextFile(`${work}/v`, "2");
+  await git(work, "add", "v");
+  await commit(work);
+  await Deno.mkdir(`${work}/dist`);
+  await Deno.writeTextFile(`${work}/dist/app`, "half");
+  assertEquals(await kept.undo(), true);
+  await kept.drop();
+  assertEquals(await Deno.readTextFile(`${work}/dist/app`), "old");
+  assertEquals(await Deno.readTextFile(`${work}/v`), "1");
+  await Deno.remove(dir, { recursive: true });
+});
+
 Deno.test("migrate: a v4 store's entries gain os (a known app the default's, others everywhere)", () => {
   const strip = ({ os: _, needs: _n, ...d }: AppDef) => d;
   const mine = { ...strip(DEFAULT_APPS[0]!), id: "mine" };

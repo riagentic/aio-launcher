@@ -118,14 +118,27 @@ const setup = (d: AppDef, r: () => Run, x: Io): Promise<void> => {
 
 async function build(d: AppDef, r: () => Run, x: Io): Promise<void> {
   const n = await needs();
+  const { commit: had, artifact } = r(), info = { ...r().info }; // a copy: r() is live
   const say = (step: string) => (r().step = step);
   say("Downloading…");
-  const commit = await x.fetchRepo(x.dir, d);
-  Object.assign(r(), { commit, remote: commit, artifact: "" });
-  r().info = await x.localInfo(x.dir, d); // the new source's version, built or not
-  const tools = await n.forBuild(x.dir, d, say);
-  say("Building…");
-  r().artifact = await x.build(x.dir, d, tools);
+  const kept = artifact && had ? await x.keepBuild(x.dir, d, had) : null;
+  let commit = "";
+  try {
+    commit = await x.fetchRepo(x.dir, d);
+    Object.assign(r(), { commit, remote: commit, artifact: "" });
+    r().info = await x.localInfo(x.dir, d); // the new source's version, built or not
+    const tools = await n.forBuild(x.dir, d, say);
+    say("Building…");
+    r().artifact = await x.build(x.dir, d, tools);
+  } catch (e) {
+    if (await kept?.undo()) {
+      Object.assign(r(), { commit: had, artifact, info });
+      throw new Error(`${msg(e)}\nThe version you had is kept.`);
+    }
+    throw e;
+  } finally {
+    await kept?.drop();
+  }
   // built: what it calls at run time. A failure leaves the app installed, with a Fix button.
   try {
     await n.provide(d, say);
