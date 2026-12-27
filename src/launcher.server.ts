@@ -312,10 +312,18 @@ export async function build(
     if (d.prebuild) {
       throw new Error("a build step is a deno task: aio-rs apps have none");
     }
+    // named: a repo may hold several programs (vju: 25), and ax then asks which
+    const app = toml(await Deno.readTextFile(join(work, "aio.toml")))?.app as
+      | { id?: string }
+      | undefined;
     // a launcher-owned build folder: ax's shared one refuses a second checkout of the same app
     await sh(
       "ax",
-      ["build", ...(OS === "linux" ? ["--appimage"] : [])],
+      [
+        "build",
+        ...(app?.id ? [app.id] : []),
+        ...(OS === "linux" ? ["--appimage"] : []),
+      ],
       work,
       log,
       "ax build",

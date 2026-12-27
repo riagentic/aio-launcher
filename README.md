@@ -2,7 +2,7 @@
 
 Install, update and open [aio](https://github.com/riagentic/aio) and
 [aio-rs](https://github.com/riagentic/aio-rs) desktop apps from one window. Each
-app is cloned from git and built on your machine — 18 apps out of the box, or
+app is cloned from git and built on your machine — 23 apps out of the box, or
 add any git repo.
 
 **Download:**
@@ -45,18 +45,24 @@ Linux AppImage, Windows exe/zip, macOS dmg (arm64, x64).
 | [fixable](https://github.com/riagentic/fixable)               | Linux desktop health checks                    |
 | [fjssm](https://github.com/riagentic/fjssm)                   | Fuzzy job shop scheduling (FJSS Maker)         |
 | [Globe Today](https://github.com/riagentic/gt)                | World news on a 3D globe                       |
+| [javis](https://github.com/riagentic/javis)                   | Visual map of Java and Spring projects         |
 | [llama.master](https://github.com/riagentic/llama-master)     | Get, fit, run and chat with llama.cpp models   |
 | [machine](https://github.com/riagentic/machine)               | Live hardware monitor for your PC              |
+| [mcx](https://github.com/riagentic/mcx)                       | Two-panel file manager                         |
 | [mdview](https://github.com/riagentic/mdview)                 | Markdown viewer                                |
 | [mushradar](https://github.com/riagentic/mushradar)           | Mushroom forecast map of Czechia               |
 | [netmap](https://github.com/riagentic/netmap)                 | Local network and internet path map            |
 | [nvpulse](https://github.com/riagentic/nvpulse)               | NVIDIA GPU monitor and tuner                   |
 | [protector](https://github.com/riagentic/protector)           | Keeps your workstation from freezing           |
+| [Qwen FITQ](https://github.com/riagentic/qwen-fitq)           | Local Qwen chat on an NVIDIA card              |
+| [rtide](https://github.com/riagentic/rtide)                   | IDE for the Rattle language                    |
 | [Space Invaders](https://github.com/riagentic/space-invaders) | Neon arcade game                               |
 | [spacy](https://github.com/riagentic/spacy)                   | Where your disk space went                     |
+| [vju](https://github.com/riagentic/vju)                       | Opens any file                                 |
 | [writy](https://github.com/riagentic/writy)                   | Documents, sheets and slides in one .html file |
 
-Linux only: cc · fixable · nvpulse · protector
+Linux only: cc · fixable · nvpulse · protector · Qwen FITQ · rtide\
+Linux and macOS only: mcx
 
 ## Requirements
 
