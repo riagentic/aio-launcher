@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""The release key (ax keygen's file) as aio's updater spells one: one key signs both releases."""
+import base64
+import json
+import sys
+
+raw = base64.b64decode(open(sys.argv[1]).read())  # PKCS#8 v2, Ed25519: the seed at 16, the public key last
+text = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+key = {"kty": "OKP", "crv": "Ed25519", "x": text(raw[-32:])}
+print(json.dumps({"privateKey": {**key, "d": text(raw[16:48])}, "publicKey": {**key, "key_ops": ["verify"], "ext": True}}))

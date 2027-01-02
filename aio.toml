@@ -1,0 +1,33 @@
+# aio.toml: the app's one config file.
+# Every setting: https://github.com/riagentic/aio-rs/blob/v0.8.5/docs/reference/aio-toml.md
+[app]
+id = "aio-launcher"           # its data's home: never change it once it ran
+port_of = "aio-launcher"      # the aio (Deno) launcher: same home (~/.aio-launcher), list and settings
+name = "AIO Launcher"
+mode = "standalone"
+version = "0.4"               # major.minor: ax numbers builds from git (0.4.<commit count>)
+lang = "en"
+dir = "ltr"
+
+[history]
+keep = "7d"
+
+[capabilities]
+# App info, tools and their checksums. Builds (git, cargo, deno) reach the network on their own.
+network = ["github.com", "api.github.com", "*.githubusercontent.com", "static.rust-lang.org", "sh.rustup.rs", "claude.ai", "downloads.claude.ai", "astral.sh", "releases.astral.sh"]
+
+[perf]
+effect = "50ms"               # an update check fans out to every app's repo
+
+[window]
+min_width = 560
+min_height = 420
+
+[ui]
+theme = "tokens"              # assets/style.css owns the look
+
+[updates]                     # signed; the key's other half is never in the repo
+url = "https://riagentic.github.io/aio-launcher"   # not its GitHub release: that one speaks aio, for launchers up to 0.3
+channel = "prod"              # aio's name for it: one release serves both
+prerelease = false
+keys = ["ed25519:w8FiRImORbW2Zf26KuqsKjMcxtAt39M4/MwS+MbD1W0="]

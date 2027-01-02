@@ -1,19 +1,12 @@
-.aio/
-.aio-integrity.json
-dist/
-release/
-node_modules/
-dep/
-*.sqlite
+/target
+/.cargo/local.toml
+/.data
+/dist
+/untracked/
+/aio-launcher-*.png
 
-# Secrets — "am fix" writes .env; .env.example is the committed template
+# Secrets and release keys: never committed
 .env
-!.env.example
-
-# Release signing keys — NEVER commit these (see `aio ship keygen`)
-release-key.json
-*-release-key.json
-*.release-key.json
-
-# local scratch (screenshots, notes)
-untracked/
+*.key
+*.p12
+*.pass

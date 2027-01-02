@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""The last aio launcher (v0.3.12), as people have it, updates itself into this one.
+
+  scripts/from-aio <folder>     the folder `ax release … --aio-key` made: dist/aio/prod
+  … --service                   as a desktop whose apps carry systemd's mark: it closes, and opens when asked
+
+It installs that launcher in your home and replaces it: for a machine or a home of its own (CI).
+It presses the old launcher's buttons with the mouse (a release build takes no other hand): needs a
+screen, and on macOS `pip install pyobjc-framework-Quartz`. Pictures land in ~/from-aio.
+"""
+
+import functools
+import http.server
+import json
+import os
+import platform
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+WIN, MAC = os.name == "nt", sys.platform == "darwin"
+OLD = "https://github.com/riagentic/aio-launcher/releases/download/v0.3.12/aio-launcher-0.3.12-"
+HOME = Path.home()
+DATA, WORK = HOME / ".aio-launcher", HOME / "from-aio"
+
+
+def wait(what, ok, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if (got := ok()):
+            print(f"✓ {what}", flush=True)
+            return got
+        time.sleep(1)
+    for log in sorted(DATA.glob("logs/*.log")) + [WORK / "old.log"]:
+        print(f"── {log}\n" + "\n".join(read(log).splitlines()[-60:]))
+    sys.exit(f"✗ never: {what}")
+
+
+def read(p):
+    try:
+        return p.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def logs():
+    return read(WORK / "old.log") + "".join(read(p) for p in DATA.glob("logs/*.log"))
+
+
+def window():
+    """The launcher's window: (left, top, right) of its page."""
+    if WIN:
+        import ctypes
+        from ctypes import wintypes as w
+        u, found = ctypes.windll.user32, []
+
+        def each(h, _):
+            t = ctypes.create_unicode_buffer(99)
+            u.GetWindowTextW(h, t, 99)
+            if u.IsWindowVisible(h) and "AIO APPS LAUNCHER" in t.value.upper():
+                r, at = w.RECT(), w.POINT(0, 0)
+                u.GetClientRect(h, ctypes.byref(r))
+                u.ClientToScreen(h, ctypes.byref(at))
+                u.SetForegroundWindow(h)
+                found.append((at.x, at.y, at.x + r.right))
+            return True
+
+        u.EnumWindows(ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)(each), 0)
+        return max(found, key=lambda f: f[2] - f[0], default=None)
+    if MAC:
+        import Quartz as q
+        for i in q.CGWindowListCopyWindowInfo(q.kCGWindowListOptionOnScreenOnly, q.kCGNullWindowID):
+            b = i["kCGWindowBounds"]
+            if "launcher" in i.get("kCGWindowOwnerName", "").lower() and b["Width"] > 500:
+                return b["X"], b["Y"] + 28, b["X"] + b["Width"]  # 28: the title bar
+        return None
+    out = subprocess.run(["xwininfo", "-name", "AIO APPS LAUNCHER"], capture_output=True, text=True).stdout
+    n = {k.strip(): v.strip() for k, _, v in (x.partition(":") for x in out.splitlines())}
+    x, y = n.get("Absolute upper-left X"), n.get("Absolute upper-left Y")
+    return (int(x), int(y), int(x) + int(n["Width"])) if x else None
+
+
+def click(from_right, down):
+    left, top, right = window()
+    x, y = int(right - from_right), int(top + down)
+    if WIN:
+        import ctypes
+        u = ctypes.windll.user32
+        u.SetCursorPos(x, y)
+        time.sleep(0.3)
+        u.mouse_event(2, 0, 0, 0, 0)
+        u.mouse_event(4, 0, 0, 0, 0)
+    elif MAC:
+        import Quartz as q
+        for kind in (q.kCGEventMouseMoved, q.kCGEventLeftMouseDown, q.kCGEventLeftMouseUp):
+            q.CGEventPost(q.kCGHIDEventTap, q.CGEventCreateMouseEvent(None, kind, (x, y), q.kCGMouseButtonLeft))
+            time.sleep(0.2)
+    else:
+        import ctypes
+        dx, dt = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXtst.so.6")
+        dx.XOpenDisplay.restype = ctypes.c_void_p
+        d = ctypes.c_void_p(dx.XOpenDisplay(None))
+        for go in (lambda: dt.XTestFakeMotionEvent(d, -1, x, y, 0), lambda: dt.XTestFakeButtonEvent(d, 1, 1, 0), lambda: dt.XTestFakeButtonEvent(d, 1, 0, 0)):
+            go()
+            dx.XFlush(d)
+            time.sleep(0.2)
+
+
+def picture(name):
+    to = str(WORK / f"{name}.png")
+    if MAC:
+        subprocess.run(["screencapture", "-x", to])
+    elif WIN:
+        from PIL import ImageGrab
+
+        ImageGrab.grab().save(to)
+    else:
+        subprocess.run(["import", "-window", "root", to])
+
+
+def saved():
+    """The launcher's saved state, as its database holds it."""
+    try:
+        db = sqlite3.connect(f"{(DATA / 'data/state.db').as_uri()}?mode=ro", uri=True)
+        return " ".join(str(x) for (t,) in db.execute("select name from sqlite_master where type='table'").fetchall() for r in db.execute(f'select * from "{t}"') for x in r)
+    except sqlite3.Error:
+        return ""
+
+
+def install_old():
+    WORK.mkdir(exist_ok=True)
+    arch = "arm64" if platform.machine() == "arm64" else "x64" if MAC else ""
+    name = "win-x64.exe" if WIN else f"mac-{arch}.app.tar.gz" if MAC else "x86_64.AppImage"
+    at = WORK / name
+    urllib.request.urlretrieve(OLD + name, at)
+    if MAC:
+        with tarfile.open(at) as t:
+            t.extractall(HOME / "Applications", filter="fully_trusted")
+        return next(next((HOME / "Applications").glob("aio*.app")).glob("Contents/MacOS/*"))
+    at.chmod(0o755)
+    return at
+
+
+def main(new):
+    version = json.loads(next(new.glob("*-*.json")).read_text())["version"]
+    serve = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(new))
+    web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), serve)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    exe = install_old()
+    env = {**os.environ, "AIO_LAUNCHER_RELEASES": f"http://127.0.0.1:{web.server_port}/", "AIO_MOVE_TO_APPLICATIONS": "never"}
+    # a systemd service's mark (CI runs in one): the old launcher would leave its restart to systemd
+    service = env.pop("INVOCATION_ID", None) if "--service" not in sys.argv else env.setdefault("INVOCATION_ID", "1")
+    old = subprocess.Popen([exe], env=env, cwd=WORK, stdout=open(WORK / "old.log", "w"), stderr=subprocess.STDOUT)
+    wait("the aio launcher v0.3.12 opened", lambda: "ui mounted" in logs(), 240)
+    wait("its window is there", window, 60)
+    time.sleep(12)  # it looks for its update
+    picture("1-old")
+    click(244, 28)  # "Update launcher to v…"
+    time.sleep(2)
+    picture("2-clicked")
+    wait("the update was taken", lambda: "verified " + version in logs(), 60)
+    if service and "--service" in sys.argv:
+        wait("it closed, as under systemd", lambda: old.poll() is not None, 240)
+        subprocess.Popen([exe], cwd=WORK, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)  # the person opens it again
+    # poll: a process that ended but was not waited for still counts as running, and the swap waits for its end
+    wait(f"it became v{version}", lambda: (old.poll(), f"{version} confirmed" in logs())[1], 420)
+    time.sleep(12)  # it lives on
+    picture("3-new")
+    # its first step: the 23 apps the old launcher had saved, and the new ones after them
+    wait("it read the old list and added the new apps", lambda: '"offered",23' in saved(), 30)
+
+
+main(Path(sys.argv[1]).resolve())

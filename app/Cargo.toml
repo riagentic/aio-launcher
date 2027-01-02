@@ -1,0 +1,16 @@
+# The launcher binary alone: the app is the library, so `ax dev` can hot-patch all of it.
+[package]
+name = "aio-launcher-app"
+version = "0.4.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "aio-launcher"
+path = "src/main.rs"
+
+[dependencies]
+app = { package = "aio-launcher", path = ".." }
+aio.workspace = true
+aio-shell.workspace = true

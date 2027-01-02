@@ -1,156 +1,87 @@
-# AIO APPS LAUNCHER
+# AIO Launcher
 
-Install, update and open [aio](https://github.com/riagentic/aio) and
-[aio-rs](https://github.com/riagentic/aio-rs) desktop apps from one window. Each
-app is cloned from git and built on your machine — 23 apps out of the box, or
-add any git repo.
+Install, update and open every [aio](https://github.com/riagentic/aio) and [aio-rs](https://github.com/riagentic/aio-rs) app from one window. 28 apps out of the box, or add any git repo. An app with a ready-made build installs in seconds; any other is built from its source on your computer, tools included.
 
-**Download:**
-[latest release](https://github.com/riagentic/aio-launcher/releases/latest) —
-Linux AppImage, Windows exe/zip, macOS dmg (arm64, x64).
+![AIO Launcher: app cards with icons, screenshots and versions](docs/screenshot.png)
 
-![AIO APPS LAUNCHER: app cards with icons, screenshots and versions](docs/screenshot.png)
+## Install
 
-## Features
+Download it from the [latest release](https://github.com/riagentic/aio-launcher/releases/latest):
 
-- 🧩 One card per app: icon, screenshot, version, aio / aio-rs version, last
-  update
-- 🖥️ OS tags: where each app runs; on any other system its card stays, its
-  button disabled
-- ▶️ One button: **Install** → **Update to vX** → **Open**
-- ⋯ Menu: Readme · Open · App / Profile directory · Reinstall · Uninstall ·
-  Repository
-- 🔄 Hourly update check (`git ls-remote`), **Update all**
-- 🔎 Search, sort, grid / compact / list views
-- ⚙️ Settings: install folder, add / remove apps (any git repo, subfolder, extra
-  repos, pre-build task)
-- 🛎️ Tray icon — closing the window keeps it running
-- 🔧 **Fix**: an app that misses a tool it calls (yt-dlp, ffmpeg, mtr, Claude
-  Code) gets it with one click; a fresh install gets it by itself
-- 🛟 An update that does not build keeps the version you had
-- ⬆️ Updates and restarts itself: a release build shows **Update launcher to
-  vX** when a newer GitHub release is out, a source checkout **Update launcher
-  (n)** when its upstream has new commits (fast-forward only, never over your
-  edits)
+- **Linux**: the AppImage runs as it is; or unpack the `.tar.gz` and run its `install.sh`.
+- **Windows**, **macOS**: unpack the `.zip`.
+
+The download is a few MB. Its first start fetches the window engine (Electron, about 120 MB), which aio-rs apps share.
+
+**You have version 0.3 or older?** Press its “Update launcher” button: it becomes this one, and your list, settings and installed apps come along. (On some Linux desktops it closes and does not come back by itself: open it again.) Run from source (`deno task`)? Close it and install this one once: it is made with aio-rs now, not aio. The old code stays at the tag [`v0.3.12`](https://github.com/riagentic/aio-launcher/tree/v0.3.12).
+
+## What it does
+
+- **One button per app**: Install, then Open, or Update when there is something newer. It looks every hour.
+- **Ready-made or from source**: an app whose newest GitHub release has a build for your system is downloaded, checked by SHA-256 and opened as it is: no Deno, no Rust. Its … menu builds it from source instead, and back; Settings has the switch for all.
+- **Nothing to prepare**: the tools builds need (git, Deno, aio, Rust, `ax`) install with one click, and so does what an app calls (yt-dlp, ffmpeg, mtr, Claude Code, uv). Downloads the launcher pins are checked by SHA-256.
+- **Updates are safe**: one that does not download or build, or that you cancel, keeps the version you had; so does a power cut.
+- **You see what happens**: each build shows its step, its time and its newest line of output, and can be cancelled.
+- **Terminal apps too**: they open in your terminal.
+- **Find apps**: search (`/`), filters (installed, updates), sorting, three layouts.
+- **Your own apps**: Settings adds any git repo: a subfolder, extra repos, a build step, the systems it runs on.
+- **Updates itself**: a release installs signed updates; a run from source takes new commits (fast-forward only, never over your edits).
+- Tray icon: closing the window keeps it running.
+
+Keys: `/` or Ctrl+F search, Ctrl+R check for updates, Ctrl+, settings, Esc clears the search.
 
 ## Apps
 
-| App                                                           | What it is                                     |
-| ------------------------------------------------------------- | ---------------------------------------------- |
-| [amui](https://github.com/riagentic/aio)                      | aio app manager                                |
-| [ayd](https://github.com/riagentic/ayd)                       | YouTube video downloader (yt-dlp)              |
-| [bsv](https://github.com/riagentic/bsv)                       | Bible Source Version reader                    |
-| [calcaio](https://github.com/riagentic/calcaio)               | Scientific calculator                          |
-| [cc](https://github.com/riagentic/cc)                         | Claude Control: Claude Code across projects    |
-| [fixable](https://github.com/riagentic/fixable)               | Linux desktop health checks                    |
-| [fjssm](https://github.com/riagentic/fjssm)                   | Fuzzy job shop scheduling (FJSS Maker)         |
-| [Globe Today](https://github.com/riagentic/gt)                | World news on a 3D globe                       |
-| [javis](https://github.com/riagentic/javis)                   | Visual map of Java and Spring projects         |
-| [llama.master](https://github.com/riagentic/llama-master)     | Get, fit, run and chat with llama.cpp models   |
-| [machine](https://github.com/riagentic/machine)               | Live hardware monitor for your PC              |
-| [mcx](https://github.com/riagentic/mcx)                       | Two-panel file manager                         |
-| [mdview](https://github.com/riagentic/mdview)                 | Markdown viewer                                |
-| [mushradar](https://github.com/riagentic/mushradar)           | Mushroom forecast map of Czechia               |
-| [netmap](https://github.com/riagentic/netmap)                 | Local network and internet path map            |
-| [nvpulse](https://github.com/riagentic/nvpulse)               | NVIDIA GPU monitor and tuner                   |
-| [protector](https://github.com/riagentic/protector)           | Keeps your workstation from freezing           |
-| [Qwen FITQ](https://github.com/riagentic/qwen-fitq)           | Local Qwen chat on an NVIDIA card              |
-| [rtide](https://github.com/riagentic/rtide)                   | IDE for the Rattle language                    |
-| [Space Invaders](https://github.com/riagentic/space-invaders) | Neon arcade game                               |
-| [spacy](https://github.com/riagentic/spacy)                   | Where your disk space went                     |
-| [vju](https://github.com/riagentic/vju)                       | Opens any file                                 |
-| [writy](https://github.com/riagentic/writy)                   | Documents, sheets and slides in one .html file |
+| App | What it is | Made with |
+| --- | --- | --- |
+| [amui](https://github.com/riagentic/aio) | aio app manager | aio |
+| [aipro](https://github.com/riagentic/aipro) | Local AI models for your apps, shared on your GPUs | aio-rs |
+| [ayd](https://github.com/riagentic/ayd) | YouTube video downloader (yt-dlp) | aio |
+| [bsv](https://github.com/riagentic/bsv) | Bible Source Version reader | aio |
+| [calcaio](https://github.com/riagentic/calcaio) | Scientific calculator | aio |
+| [Capture](https://github.com/riagentic/capture) | Screen recorder and screenshots | aio |
+| [cc](https://github.com/riagentic/cc) | Claude Control: Claude Code across projects | aio |
+| [fixable](https://github.com/riagentic/fixable) | Linux desktop health checks | aio |
+| [fjssm](https://github.com/riagentic/fjssm) | Fuzzy job shop scheduling (FJSS Maker) | aio |
+| [Globe Today](https://github.com/riagentic/gt) | World news on a 3D globe | aio |
+| [guard](https://github.com/riagentic/guard) | Safety box for AI agents: files, secrets, network, undo | aio-rs, terminal |
+| [javis](https://github.com/riagentic/javis) | Visual map of Java and Spring projects | aio-rs |
+| [llama.master](https://github.com/riagentic/llama-master) | Get, fit, run and chat with llama.cpp models | aio |
+| [machine](https://github.com/riagentic/machine) | Live hardware monitor for your PC | aio |
+| [mcx](https://github.com/riagentic/mcx) | Two-panel file manager | aio |
+| [mdview](https://github.com/riagentic/mdview) | Markdown viewer | aio |
+| [mushradar](https://github.com/riagentic/mushradar) | Mushroom forecast map of Czechia | aio |
+| [netmap](https://github.com/riagentic/netmap) | Local network and internet path map | aio |
+| [nvpulse](https://github.com/riagentic/nvpulse) | NVIDIA GPU monitor and tuner | aio-rs |
+| [protector](https://github.com/riagentic/protector) | Keeps your workstation from freezing | aio |
+| [Qwen FITQ](https://github.com/riagentic/qwen-fitq) | Local Qwen chat on an NVIDIA card | aio-rs |
+| [ricon](https://github.com/riagentic/ricon) | Terminal with vertical tabs for AI agent sessions | aio-rs, terminal |
+| [rtide](https://github.com/riagentic/rtide) | IDE for the Rattle language | aio-rs |
+| [Skyhawk](https://github.com/riagentic/skyhawk) | Small web browser other apps can drive | aio-rs |
+| [Space Invaders](https://github.com/riagentic/space-invaders) | Neon arcade game | aio |
+| [spacy](https://github.com/riagentic/spacy) | Where your disk space went | aio |
+| [vju](https://github.com/riagentic/vju) | Opens any file | aio-rs |
+| [writy](https://github.com/riagentic/writy) | Documents, sheets and slides in one .html file | aio |
 
-Linux only: cc · fixable · nvpulse · protector · Qwen FITQ · rtide\
-Linux and macOS only: mcx
+An app that does not run on your system keeps its card, its button is off.
 
-## Requirements
+## Where things are
 
-Nothing to install by hand. Apps are built with `git`, `deno` and
-[`am`](https://github.com/riagentic/aio); when one is missing, the launcher
-shows **Install** and gets it:
+| What | Where |
+| --- | --- |
+| Apps: code, builds, logs | `~/.aio-launcher/apps` (Settings changes it) |
+| Rust build cache | `.target` in that folder (Settings shows its size and cleans it) |
+| Tools the launcher installed | `~/.aio-launcher/tools` |
 
-- 🐧 Linux: git + curl from your package manager (your password, via the
-  system's own prompt), then aio's installer (deno + am)
-- 🍎 macOS: git from Apple's Command Line Tools (Apple's own window), then aio's
-  installer
-- 🪟 Windows: portable git (MinGit, checksum-pinned, no admin) into
-  `~/.aio-launcher/tools`, then aio's installer
-
-What one app needs on top comes with its install, when missing:
-
-- 🦀 Rust (aio-rs apps, protector): a C compiler from your package manager
-  (Linux, with `mksquashfs`; your password) or Apple's Command Line Tools,
-  rustup, and for an aio-rs app `ax` from aio-rs's installer, at least the
-  version the app pins. Windows: portable gcc (w64devkit, checksum-pinned) and a
-  Rust of the launcher's own in `~/.aio-launcher/tools` — no admin, no Visual
-  Studio
-- 🎬 yt-dlp (its release's checksums) and ffmpeg (checksum-pinned) into
-  `~/.aio-launcher/tools/bin`; yours, if on the PATH, wins
-- 🧭 mtr from your package manager (Linux, netmap), Claude Code from its
-  official installer (cc; signing in is yours)
-
-Downloads come only from GitHub and the official installers; the log is
-`~/.aio-launcher/tools/setup.log`. By hand instead:
-`curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/install.sh | sh`
-(Windows:
-`irm https://raw.githubusercontent.com/riagentic/aio/main/install.ps1 | iex`).
-
-Electron downloads once per machine (~100 MB, the launcher's first start); every
-app shares it.
-
-🍎 The macOS build is unsigned: right-click → **Open** the first time. Move it
-to Applications: opened from Downloads, macOS runs a read-only copy that cannot
-update itself.
-
-> ⚠️ Installing an app runs its repo's own build code. Add only repos you trust.
-
-## Run
-
-```sh
-am fix                             # link the framework, install Electron
-am start --client=electron         # or: deno task dev
-deno task compile                  # AppImage → dist/
-```
-
-Apps go to `~/.aio-launcher/apps` (change it in Settings).
-
-## Release
-
-Push a tag `v<major.minor.commit-count>`: `.github/workflows/release.yml` builds
-Linux and Windows on Linux and both macOS architectures on a Mac (only a Mac can
-make the `.app.tar.gz` a Mac updates from), then attaches the builds and their
-`<os>-<arch>.json` manifests to the GitHub release — what a release build's
-updater reads.
-
-## How an app is installed
-
-1. `git clone --depth=1` (plus any extra repos beside it)
-2. `am fix` (`--no-download` for an online app: it starts from the shared
-   Electron)
-3. `deno task <pre-build>` if set
-4. `deno task build --targets=electron` → the Electron artifact in `dist/`
-
-An aio-rs app: `ax build` (Linux: `--appimage`) in the launcher's own build
-folder, `<apps>/.target` (shared by its aio-rs apps; ax's per-machine one
-refuses a second checkout of an app).
-
-One install runs at a time; the others wait their turn.
-
-Card info comes from the app's own files: `deno.json` (`version`, `aioVersion`)
-or `aio.toml` (`[app] version`) + `Cargo.toml` (aio-rs's pin), its icon
-(`src/icon.svg|png`, `assets/icon.*`), and the first image in its `README.md`
-(or `docs/screenshot.png`). Apps not yet installed are read from GitHub.
+Uninstalling an app keeps your data in it. Apps run and build with your rights: add only repos you trust.
 
 ## Develop
 
 ```sh
-deno task check && deno task lint && deno task test
+cargo install aio-rs-cli   # ax, the aio-rs command
+ax dev aio-launcher        # run it; edits show at once
+cargo test                 # tests/real.rs: real apps, by hand
+ax build aio-launcher      # what people install
 ```
 
-**Tests:** 43 (`deno task test`, needs `am` on `PATH`), run locally. The GitHub
-workflow builds and publishes releases; it does not run the tests.
-
-## License
-
-[MIT](LICENSE)
+MIT

@@ -1,82 +1,197 @@
-# Release: build every platform, attach it to the GitHub release.
+# A v* tag: everything is built and tried on each system, then published. Started by hand on any
+# branch (gh workflow run release.yml --ref <branch>): the same, and nothing is published.
 #
-# Linux + Windows on a Linux runner (AppImage · win exe + zip), both macOS
-# architectures on a Mac (dmg + the sealed .app.tar.gz aio's updater needs: only
-# a Mac can make one), plus each platform's <os>-<arch>.json manifest — a release
-# build of the launcher reads those from releases/latest/download/ and offers
-# "Update launcher to vX". No signing key, no external host: unsigned on purpose
-# (src/app.ts).
+# Two readers of one release, both on channel "prod":
+# - this launcher reads GitHub Pages (aio.toml's [updates] url), signed with AIO_SIGNING_KEY;
+# - the aio launcher (v0.3 and older) reads the GitHub release's <os>-<arch>.json, in aio's format.
 name: release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: # a build to try: no release
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  AX: "0.8.5" # the aio-rs of Cargo.toml
 
 jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: rustup component add clippy rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo install --locked aio-rs-cli --version "=${{ env.AX }}"
+      - run: ax runtime --fetch # the Electron the window tests draw in
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo test --workspace --locked
+
+  # Real apps, as a person installs them: ready-made, then from source with the tools the launcher fetches.
+  apps:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+        apps: ["vju mdview", "calcaio:source", "vju:source"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --locked --test real -- --ignored --nocapture
+        shell: bash
+        env:
+          REAL: ${{ matrix.apps }}
+
   build:
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
-            platforms: linux,windows
-          - os: macos-15
-            platforms: macos,macos-arm64
+          # 22.04: its glibc, so older systems run it too. The aio launcher on Linux is an AppImage: that
+          # job alone makes its linux-x86_64.json (the bundle would make another of that name)
+          - { os: ubuntu-22.04, flags: "" }
+          - { os: ubuntu-22.04, flags: "--appimage", aio: true }
+          - { os: ubuntu-24.04, flags: "--windows", aio: true } # 22.04's MinGW is too old for SQLite
+          - { os: macos-15, flags: "", aio: true }
+          - { os: macos-15-intel, flags: "", aio: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the build number is the commit count
-
-      - uses: denoland/setup-deno@v2
+      - if: matrix.flags == '--windows'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - run: rustup toolchain install && rustup target add x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
         with:
-          deno-version: v2.9.7
-
-      - name: Install aio at the pinned version
+          key: ${{ matrix.flags }}
+      - run: cargo install --locked aio-rs-cli --version "=$AX"
+      - name: Build, sign and lay out both releases
+        env:
+          AIO: ${{ matrix.aio }}
+          AIO_SIGNING_KEY: ${{ secrets.AIO_SIGNING_KEY }}
+          FLAGS: ${{ matrix.flags }}
         run: |
           set -euo pipefail
-          ref=$(deno eval 'console.log(JSON.parse(Deno.readTextFileSync("deno.json")).aioVersion)')
-          curl -fsSL "https://raw.githubusercontent.com/riagentic/aio/$ref/install.sh" | AIO_REF="$ref" sh
-          echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
-
-      - name: Link the framework
-        run: |
-          set -euo pipefail
-          am fix --no-download
-          # a fresh aio resolves a few lock entries differently; the build must
-          # be the committed one, or publish refuses it as a dirty tree
-          git diff --stat
-          git checkout -- deno.lock
-
-      - name: Build with manifests
-        run: |
-          set -euo pipefail
-          build() { deno task build --targets=electron --platforms=${{ matrix.platforms }}; }
-          build || build # hdiutil fails now and then
-          git status --porcelain # a dirty tree is refused below; show why
-          am publish --channel=prod --dir=out --no-build
-          ls -l out/prod
-
+          test -n "$AIO_SIGNING_KEY" || { echo "::error::no AIO_SIGNING_KEY secret"; exit 1; }
+          umask 077
+          keys="$HOME/.config/aio-rt/keys"
+          mkdir -p "$keys"
+          printf '%s' "$AIO_SIGNING_KEY" > "$keys/aio-launcher.key"
+          python3 scripts/aio-key "$keys/aio-launcher.key" > "$keys/aio.json"
+          trap 'rm -f "$keys"/*' EXIT
+          [ "$AIO" != true ] || FLAGS="$FLAGS --aio-key $keys/aio.json"
+          ax release aio-launcher --channel prod $FLAGS
+          case "$GITHUB_REF" in refs/tags/v*)
+            # another version would be offered as this one
+            grep -q "\"version\": \"${GITHUB_REF_NAME#v}\"" dist/prod/*-*.json || { echo "::error::$GITHUB_REF_NAME is not the version that was built"; exit 1; }
+          esac
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.os }}
-          path: out/prod/*
+          name: built-${{ strategy.job-index }}
+          path: |
+            dist/prod/*
+            dist/aio/prod/*
           if-no-files-found: error
 
-  release: # only when every platform built: a half release would strand the others
+  # The aio launcher people have today updates itself into this build.
+  from-aio:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          path: prod
+          pattern: built-*
+          path: dist
           merge-multiple: true
-
-      - uses: softprops/action-gh-release@v2
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb x11-utils libxtst6 imagemagick libfuse2t64
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: runner.os == 'Windows'
+        run: pip install pillow
+      - if: runner.os == 'macOS'
+        run: pip3 install --break-system-packages pyobjc-framework-Quartz
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1300x900x24"' || '' }} ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/from-aio dist/aio/prod
+        shell: bash
+        env:
+          PYTHONUTF8: "1"
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
-          files: prod/*
-          fail_on_unmatched_files: true
+          name: from-aio-${{ matrix.os }}
+          path: ~/from-aio/*.png
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, apps, build, from-aio]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: built-*
+          path: dist
+          merge-multiple: true
+      - name: Lay out the Pages site
+        run: mkdir -p site && cp -r dist/prod site/prod
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: Put the files on a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          awk -v v="## [${GITHUB_REF_NAME#v}]" 'index($0, v) == 1 { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
+          # downloads for people; the .json are aio's: this launcher reads Pages
+          find dist/prod dist/aio/prod -type f ! -name '*.json' -exec cp -n {} . \;
+          cp dist/aio/prod/*.json .
+          rm -rf dist site
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "AIO Launcher ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          find . -maxdepth 1 \( -name 'aio-launcher-*' -o -name '*-*.json' \) ! -name 'saved-shape.json' -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME"
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  pages:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
