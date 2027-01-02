@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.14] - 2027-01-02
+
+- Arch Linux: installing tools works on a fresh system whose package list was never fetched.
+
 ## [0.4.13] - 2027-01-02
 
 Rebuilt on aio-rs. Version 0.3 updates itself into this one: your app list, settings and installed apps come along.

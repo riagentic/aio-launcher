@@ -157,7 +157,11 @@ pub fn install_cmds(pm: &str, packages: &Packages) -> Vec<String> {
     match pm {
         "apt-get" => vec!["apt-get update".into(), format!("apt-get install -y {names}")],
         "dnf" => vec![format!("dnf install -y {names}")],
-        "pacman" => vec![format!("pacman -S --needed --noconfirm {names}")],
+        // The list is fetched only when there is none: `-Sy` on a used system risks a partial upgrade.
+        "pacman" => vec![
+            "sh -c 'ls /var/lib/pacman/sync/*.db >/dev/null 2>&1 || pacman -Sy'".into(),
+            format!("pacman -S --needed --noconfirm {names}"),
+        ],
         _ => vec![format!("zypper --non-interactive install {names}")],
     }
 }
@@ -221,6 +225,10 @@ mod tests {
         assert_eq!(
             sudo_line(&install_cmds("apt-get", &MTR_PACKAGES)),
             "sudo apt-get update && sudo apt-get install -y mtr-tiny"
+        );
+        assert_eq!(
+            sudo_line(&install_cmds("pacman", &MTR_PACKAGES)),
+            "sudo sh -c 'ls /var/lib/pacman/sync/*.db >/dev/null 2>&1 || pacman -Sy' && sudo pacman -S --needed --noconfirm mtr"
         );
     }
 }
